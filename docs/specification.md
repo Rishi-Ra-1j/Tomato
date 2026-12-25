@@ -25,7 +25,7 @@ Methods, mandatory route paths, evaluator field names, the idempotency header, w
 | `POST /api/orders` | CUSTOMER. Requires `Idempotency-Key`. Body has `restaurant_id`, nonempty `items` of `{name, quantity, price}`, and `delivery_location: {lat, lng}`. Returns `id`, `status`, `total`, `payment_status`, `dispatch_status`, and `rider_id` at the top level. |
 | `POST /api/orders/:id/status` | Body `{"status":"READY"}` or another valid status. Actor and transition must match the matrix below. |
 | `GET /api/orders/:id` | Order JSON includes top-level `id`, `status`, `total`. Read access is available to the owning customer, owning restaurant, assigned rider and admin. The response adds the restaurant ID, items, delivery coordinates and lifecycle timestamps to the creation summary. |
-| `POST /api/riders/:id/location` | Rider identified by `:id`. Body `{"lat":number,"lng":number}`. Record valid coordinates with server receipt time. |
+| `POST /api/riders/:id/location` | Owning RIDER with an existing profile. Body `{"lat":number,"lng":number}`. Returns HTTP 200 with rider_id, lat, lng and last_seen_at in ISO-8601. Missing profile returns 404, mismatched rider or role returns 403, and Redis failure returns 503. |
 | `GET /api/riders/:id/offers` | Rider identified by `:id`. Return `{"offers":[{"offer_id","order_id"}]}` for pending, unexpired offers. |
 | `POST /api/riders/:id/offers/:offerId/accept` | Rider identified by `:id` and owner of the offer. Suggested empty body and order JSON on success. |
 | `GET /api/orders/:id/track` | Owning customer. SSE event types are snapshot, status, assignment, location and heartbeat. Include ETA in seconds in the relevant payloads. Send a fresh snapshot on reconnect and send terminal status before closing. |
@@ -65,7 +65,9 @@ Reject duplicate event IDs and distinct successful events for an already-paid or
 
 ## Locations and dispatch
 
-Use Redis GEO for latest coordinates and a sorted set for last-seen timestamps. Pings are expected every five seconds. At an age of 60 seconds or more the rider is offline. Exclude offline riders from new offers and keep existing assignments intact. Start with a configurable 5 km radius around the restaurant. Sort eligible riders by distance with rider ID as the proposed tie-breaker.
+Rider pings are expected every five seconds. After authentication and input parsing, assign a server timestamp in Unix milliseconds before querying the rider profile. A Redis Lua script atomically updates coordinates and last seen, ignoring observations older than the stored timestamp. Equal millisecond observations resolve in Redis execution order. The endpoint returns the accepted coordinates or the existing stored coordinates and matching timestamp when an older observation is ignored. Redis GEO quantizes stored coordinates slightly.
+
+Read a rider's coordinates and freshness together in one Lua script. Search by radius with GEOSEARCH and filter freshness inside the same Lua invocation. This keeps both reads consistent with concurrent location updates. Candidates carry rider IDs and distances in kilometers, ordered by distance and then rider ID. Missing freshness excludes a rider. An observation is offline at or beyond RIDER_OFFLINE_THRESHOLD_SECONDS, which defaults to 60. The default search radius is DISPATCH_SEARCH_RADIUS_KM, which defaults to 5. Redis failures propagate distinctly from zero results. PostgreSQL remains authoritative for capacity. Location updates only read the rider profile in PostgreSQL, and offline status leaves capacity and existing assignments intact.
 
 Only unassigned READY orders can receive an offer. One order has at most one pending offer and one assigned rider. Each pending offer reserves one capacity unit. Each assigned order consumes one unit. Both counts must be nonnegative and their sum must be no greater than capacity. A single rider may carry multiple independent orders within capacity. Route-aware batching remains a bonus.
 

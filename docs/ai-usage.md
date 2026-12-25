@@ -30,3 +30,7 @@ The full suite exercised live PostgreSQL in a separate schema and Redis with per
 ## M2 orders and M6 payments
 
 The project owner approved M2 and M6 and supplied the contracts and concurrency criteria. Codex implemented order creation, retrieval and transitions, exact decimal validation, raw-body payment verification and PostgreSQL transaction handling. Codex selected documented input limits, status response details and the webhook acknowledgement body. The existing Prisma schema and migration were reused. Codex wrote integration tests with isolated fixtures and exercised parallel creates, status transitions, delivery, payment replay and cancellation races. No dispatch worker or later business feature was added.
+
+## M3 rider locations
+
+The project owner authorized rider-owned location ingestion and internal online proximity search. Codex reused the existing Redis GEO, last-seen keys and Lua writer, implemented atomic read helpers, and documented the stale-write response and configurable search limits. Codex added integration coverage using isolated PostgreSQL rows, per-run Redis keys and controlled timestamps. No migrations or later business features were added.

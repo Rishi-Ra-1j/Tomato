@@ -101,6 +101,27 @@ export const openapi = {
         },
       },
     },
+    '/api/riders/{id}/location': {
+      post: {
+        summary: "Update the authenticated rider's location",
+        description: 'Returns the observation accepted by Redis, or the current stored observation if the submitted update is older.',
+        security: bearer,
+        parameters: [{ name: 'id', in: 'path', required: true, schema: id }],
+        requestBody: jsonBody(coordinates),
+        responses: {
+          '200': jsonResponse('Current observation at the time of the write', {
+            type: 'object',
+            required: ['rider_id', 'lat', 'lng', 'last_seen_at'],
+            properties: {
+              rider_id: id, ...coordinates.properties, last_seen_at: { type: 'string', format: 'date-time' },
+            },
+          }),
+          '400': invalidInput, '401': unauthorized, '403': forbidden,
+          '404': { description: 'Rider profile not found' },
+          '503': { description: 'Rider location storage unavailable' },
+        },
+      },
+    },
     '/api/orders': {
       post: {
         summary: 'Create an order as a customer',

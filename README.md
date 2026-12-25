@@ -4,7 +4,7 @@ Tomato Live is a backend hiring assessment for order dispatch and live rider tra
 
 ## Current status
 
-The project foundation provides environment validation, database and Redis clients, the initial database migration, structured logging, health and readiness endpoints, and Swagger UI. M1 adds JWT authentication, login, reusable role checks, evaluator actor provisioning and development seed accounts. M2 adds order creation, retrieval and status transitions. M6 adds signed payment webhooks. Rider pings, dispatch, tracking and AI support are pending.
+The project foundation provides environment validation, database and Redis clients, the initial database migration, structured logging, health and readiness endpoints, and Swagger UI. M1 adds JWT authentication, login, reusable role checks, evaluator actor provisioning and development seed accounts. M2 adds order creation, retrieval and status transitions. M6 adds signed payment webhooks. M3 adds rider location ingestion and internal online proximity search. Dispatch, tracking and AI support are pending.
 
 The [public assessment brief](docs/problem-statement.md) redacts the evaluator webhook signing value. Use the original evaluator materials to configure it through the deployment environment when payment support is implemented. The [specification](docs/specification.md) and [architecture](ARCHITECTURE.md) describe the planned behavior.
 
@@ -45,6 +45,12 @@ Enable EVAL_ACTORS_ENABLED only in the evaluator environment. The enabled route 
 Use a customer Bearer token and an Idempotency-Key header to create an order with POST /api/orders. An equivalent retry with the same customer and key returns HTTP 200 with the current order summary. GET /api/orders/:id returns authorized order details. The owning restaurant accepts a paid order and moves it to READY with POST /api/orders/:id/status. READY orders receive a dispatch scheduling timestamp for the future async worker.
 
 For POST /api/payments/webhook, set PAYMENT_WEBHOOK_SECRET in the environment. Use a private local value for development and the original evaluator value for assessment deployment. Send a signed payment.succeeded event with the stored INR total. The signature covers the original Unix timestamp text, a period and the exact UTF-8 body bytes. PAYMENT_SIGNATURE_TOLERANCE_SECONDS defaults to 300.
+
+## Rider locations
+
+Send POST /api/riders/:id/location with the owning rider's Bearer token and a JSON body containing lat and lng. The response reports rider_id, lat, lng and last_seen_at for the observation accepted by Redis. If an older observation is ignored, the response reports the current stored coordinates and timestamp.
+
+The location keys are tomato:riders:geo and tomato:riders:last-seen. RIDER_OFFLINE_THRESHOLD_SECONDS defaults to 60 and DISPATCH_SEARCH_RADIUS_KM defaults to 5. Proximity search is internal. Rider capacity is managed in PostgreSQL.
 
 ## Verification
 
