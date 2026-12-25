@@ -3,6 +3,9 @@ import { OrderStatus, PaymentStatus, Prisma, Role, type Order, type PrismaClient
 import { json, Router, type RequestHandler } from 'express';
 import { z } from 'zod';
 import { requireRole, type Actor } from '../auth/tokens';
+import { databaseClock } from '../dispatch/locking';
+import type { ScheduleDispatch } from '../dispatch/queue';
+import type { Logger } from 'pino';
 import { HttpError } from '../http/errors';
 import { rawJson, type RawBodyRequest } from '../http/raw-json';
 import { validate } from '../http/validation';
@@ -43,7 +46,7 @@ const transitions: Partial<Record<OrderStatus, Partial<Record<OrderStatus, (keyo
   PICKED_UP: { DELIVERED: ['rider'] },
 };
 
-export function orderRoutes(database: PrismaClient, authenticate: RequestHandler) {
+export function orderRoutes(database: PrismaClient, authenticate: RequestHandler, logger: Logger, scheduleDispatch?: ScheduleDispatch) {
   const router = Router();
   router.use(authenticate);
 
@@ -127,8 +130,8 @@ export function orderRoutes(database: PrismaClient, authenticate: RequestHandler
           data.acceptedAt = time;
           break;
         case OrderStatus.READY:
-          data.readyAt = time;
-          data.nextDispatchAt = time;
+          data.readyAt = await databaseClock(transaction);
+          data.nextDispatchAt = data.readyAt;
           break;
         case OrderStatus.PICKED_UP:
           data.pickedUpAt = time;
@@ -150,6 +153,13 @@ export function orderRoutes(database: PrismaClient, authenticate: RequestHandler
       return transaction.order.update({ where: { id }, data });
     });
 
+    if (status === OrderStatus.READY && updated.nextDispatchAt && scheduleDispatch) {
+      try {
+        await scheduleDispatch(updated.id, updated.nextDispatchAt);
+      } catch {
+        logger.warn({ orderId: updated.id }, 'READY order enqueue failed; reconciliation will retry');
+      }
+    }
     response.json(serializeOrder(updated, true));
   });
 

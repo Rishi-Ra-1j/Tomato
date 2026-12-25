@@ -101,6 +101,47 @@ export const openapi = {
         },
       },
     },
+    '/api/riders/{id}/offers': {
+      get: {
+        summary: 'List pending and unexpired offers owned by the authenticated rider',
+        security: bearer,
+        parameters: [{ name: 'id', in: 'path', required: true, schema: id }],
+        responses: {
+          '200': jsonResponse('Current offers', {
+            type: 'object', required: ['offers'], additionalProperties: false,
+            properties: {
+              offers: {
+                type: 'array', items: {
+                  type: 'object', required: ['offer_id', 'order_id'], additionalProperties: false,
+                  properties: { offer_id: id, order_id: id },
+                },
+              },
+            },
+          }),
+          '400': invalidInput, '401': unauthorized, '403': forbidden,
+        },
+      },
+    },
+    '/api/riders/{id}/offers/{offerId}/accept': {
+      post: {
+        summary: 'Accept an owned offer or replay its successful acceptance',
+        security: bearer,
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: id },
+          { name: 'offerId', in: 'path', required: true, schema: id },
+        ],
+        responses: {
+          '200': jsonResponse('Assignment accepted', {
+            type: 'object', required: ['offer_id', 'order_id', 'rider_id', 'status'],
+            properties: { offer_id: id, order_id: id, rider_id: id, status: { type: 'string', enum: ['ACCEPTED'] } },
+          }),
+          '400': invalidInput, '401': unauthorized, '403': forbidden,
+          '404': { description: 'Offer not found' },
+          '409': { description: 'Offer expired, order or offer state conflicts, or rider is offline' },
+          '503': { description: 'Rider location storage unavailable for a new acceptance' },
+        },
+      },
+    },
     '/api/riders/{id}/location': {
       post: {
         summary: "Update the authenticated rider's location",

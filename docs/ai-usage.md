@@ -34,3 +34,11 @@ The project owner approved M2 and M6 and supplied the contracts and concurrency 
 ## M3 rider locations
 
 The project owner authorized rider-owned location ingestion and internal online proximity search. Codex reused the existing Redis GEO, last-seen keys and Lua writer, implemented atomic read helpers, and documented the stale-write response and configurable search limits. Codex added integration coverage using isolated PostgreSQL rows, per-run Redis keys and controlled timestamps. No migrations or later business features were added.
+
+## M4 asynchronous dispatch
+
+The project owner authorized queue dispatch, rider offers, acceptance, expiration and reconciliation. Codex added BullMQ, aligned the ioredis dependency, reused the existing schema and SQL constraints, and implemented transaction paths in the approved lock order. Codex added isolated PostgreSQL and Redis tests for capacity invariants, acceptance races, retries, lost queue work and actual BullMQ delayed expiration. No migration, staging, commit or push was performed.
+
+### M4 pre-commit verification
+
+Codex reviewed queue IDs, capacity lock order, recovery indexes and lifecycle cleanup, and added tests for failed queue publications after commit, early expiration deferrals, backlog progress, and shutdown. Codex changed reconciliation to advance and wrap a per-process cursor so a first batch of jobs still waiting or retrying does not hide subsequent rows. No migration or M5 work was added.

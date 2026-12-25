@@ -16,6 +16,9 @@ const environmentSchema = z.object({
   EVAL_ACTORS_ENABLED: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
   RIDER_OFFLINE_THRESHOLD_SECONDS: z.coerce.number().int().positive().max(86400).default(60),
   DISPATCH_SEARCH_RADIUS_KM: z.coerce.number().finite().positive().default(5),
+  DISPATCH_WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(100).default(10),
+  DISPATCH_OFFER_DURATION_MS: z.coerce.number().int().positive().max(86400000).default(30000),
+  DISPATCH_RETRY_DELAY_MS: z.coerce.number().int().positive().max(86400000).default(5000),
   DISPATCH_RECONCILIATION_INTERVAL_MS: z.coerce.number().int().positive().default(5000),
 });
 

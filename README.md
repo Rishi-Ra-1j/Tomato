@@ -4,7 +4,7 @@ Tomato Live is a backend hiring assessment for order dispatch and live rider tra
 
 ## Current status
 
-The project foundation provides environment validation, database and Redis clients, the initial database migration, structured logging, health and readiness endpoints, and Swagger UI. M1 adds JWT authentication, login, reusable role checks, evaluator actor provisioning and development seed accounts. M2 adds order creation, retrieval and status transitions. M6 adds signed payment webhooks. M3 adds rider location ingestion and internal online proximity search. Dispatch, tracking and AI support are pending.
+The project foundation provides environment validation, database and Redis clients, the initial database migration, structured logging, health and readiness endpoints, and Swagger UI. M1 adds JWT authentication, login, reusable role checks, evaluator actor provisioning and development seed accounts. M2 adds order creation, retrieval and status transitions. M6 adds signed payment webhooks. M3 adds rider location ingestion and internal online proximity search. M4 adds BullMQ dispatch, rider offers, acceptance and recovery. Live tracking, ETA and AI support are pending.
 
 The [public assessment brief](docs/problem-statement.md) redacts the evaluator webhook signing value. Use the original evaluator materials to configure it through the deployment environment when payment support is implemented. The [specification](docs/specification.md) and [architecture](ARCHITECTURE.md) describe the planned behavior.
 
@@ -42,7 +42,7 @@ Enable EVAL_ACTORS_ENABLED only in the evaluator environment. The enabled route 
 
 ## Orders and payments
 
-Use a customer Bearer token and an Idempotency-Key header to create an order with POST /api/orders. An equivalent retry with the same customer and key returns HTTP 200 with the current order summary. GET /api/orders/:id returns authorized order details. The owning restaurant accepts a paid order and moves it to READY with POST /api/orders/:id/status. READY orders receive a dispatch scheduling timestamp for the future async worker.
+Use a customer Bearer token and an Idempotency-Key header to create an order with POST /api/orders. An equivalent retry with the same customer and key returns HTTP 200 with the current order summary. GET /api/orders/:id returns authorized order details. The owning restaurant accepts a paid order and moves it to READY with POST /api/orders/:id/status. The READY transition commits a scheduling timestamp, then signals the BullMQ worker.
 
 For POST /api/payments/webhook, set PAYMENT_WEBHOOK_SECRET in the environment. Use a private local value for development and the original evaluator value for assessment deployment. Send a signed payment.succeeded event with the stored INR total. The signature covers the original Unix timestamp text, a period and the exact UTF-8 body bytes. PAYMENT_SIGNATURE_TOLERANCE_SECONDS defaults to 300.
 
@@ -51,6 +51,14 @@ For POST /api/payments/webhook, set PAYMENT_WEBHOOK_SECRET in the environment. U
 Send POST /api/riders/:id/location with the owning rider's Bearer token and a JSON body containing lat and lng. The response reports rider_id, lat, lng and last_seen_at for the observation accepted by Redis. If an older observation is ignored, the response reports the current stored coordinates and timestamp.
 
 The location keys are tomato:riders:geo and tomato:riders:last-seen. RIDER_OFFLINE_THRESHOLD_SECONDS defaults to 60 and DISPATCH_SEARCH_RADIUS_KM defaults to 5. Proximity search is internal. Rider capacity is managed in PostgreSQL.
+
+## Dispatch and rider offers
+
+The API process starts a BullMQ worker and a reconciler. The worker discovers nearby online riders around the restaurant and reserves capacity in PostgreSQL. The rider gets one offer at a time per order, while a rider with additional capacity can receive other offers. Accepting an offer converts its reservation to an assignment and leaves the order READY for pickup.
+
+Use the rider's Bearer token for GET /api/riders/:id/offers, which returns {"offers":[{"offer_id","order_id"}]}. POST /api/riders/:id/offers/:offerId/accept takes no body. HTTP 200 returns offer_id, order_id, rider_id and status ACCEPTED. A winning acceptance can be replayed after delivery. New accepts at or after the deadline return 409, even before expiration has released the reservation.
+
+The defaults are DISPATCH_WORKER_CONCURRENCY=10, DISPATCH_OFFER_DURATION_MS=30000, DISPATCH_RETRY_DELAY_MS=5000, and DISPATCH_RECONCILIATION_INTERVAL_MS=5000. Nearby search uses the M3 radius and freshness settings. Lost queue work is recovered from PostgreSQL at startup and on each reconciliation interval. The API drains HTTP requests and then closes the dispatch worker, queue and dependency connections during shutdown.
 
 ## Verification
 
@@ -74,4 +82,4 @@ Remove-Item Env:DATABASE_URL
 npm test
 ```
 
-Set TEST_REDIS_URL if Redis differs from the local .env configuration. Integration tests use per-run Redis keys and remove their created actors by ID. Without TEST_DATABASE_URL, the suite runs HTTP foundation and middleware tests and skips the live database cases. The full suite includes concurrent order creation, status changes and payments.
+Set TEST_REDIS_URL if Redis differs from the local .env configuration. Integration tests use per-run Redis keys and remove their created actors by ID. Without TEST_DATABASE_URL, the suite runs HTTP foundation and middleware tests and skips the live database cases. The full suite includes concurrent order creation, status changes, payments, capacity reservation, acceptance, expiration, and the real BullMQ worker lifecycle.

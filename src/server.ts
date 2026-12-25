@@ -4,15 +4,24 @@ import pino from 'pino';
 import { createApp } from './app';
 import { loadConfig } from './config';
 import { apiRoutes } from './http/api';
+import { createDispatchQueue } from './dispatch/queue';
+import { createDispatchService } from './dispatch/service';
+import { createLocationStorage } from './locations/storage';
 import { createClients } from './infrastructure/clients';
 
 async function main() {
   const config = loadConfig(process.env);
   const logger = pino({ level: config.LOG_LEVEL });
   const clients = createClients(config, logger);
-  const api = apiRoutes(config, clients.postgres, clients.redis, logger);
+  const locations = createLocationStorage(clients.redis, undefined, {
+    offlineAfterSeconds: config.RIDER_OFFLINE_THRESHOLD_SECONDS, searchRadiusKm: config.DISPATCH_SEARCH_RADIUS_KM,
+  });
+  const dispatch = createDispatchService(clients.postgres, locations, config);
+  const queue = createDispatchQueue(clients.postgres, dispatch, config, logger);
+  const api = apiRoutes(config, clients.postgres, clients.redis, logger, undefined, queue.scheduleDispatch);
   const server = createServer(createApp({ checks: clients.checks, logger, api }));
   clients.start();
+  queue.start();
 
   let shuttingDown = false;
   function shutdown(exitCode: number) {
@@ -26,7 +35,7 @@ async function main() {
     const drain = setTimeout(() => server.closeAllConnections(), 3000);
     server.close(() => {
       clearTimeout(drain);
-      void clients.close().catch(() => {
+      void queue.close().finally(() => clients.close()).catch(() => {
         logger.error('Dependency shutdown failed');
         process.exitCode = 1;
       }).finally(() => clearTimeout(deadline));

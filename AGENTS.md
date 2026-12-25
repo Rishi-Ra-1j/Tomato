@@ -2,7 +2,7 @@
 
 - Treat [the original assessment brief](docs/problem-statement.md) as the source for evaluator contracts. Preserve its mandatory paths, field names and response structures exactly.
 - Use [the specification](docs/specification.md) and [architecture](ARCHITECTURE.md) for project decisions. Distinguish explicit assessment requirements from implementation proposals. Surface unresolved business rules, edge cases and risks for discussion. Obtain the user's decision before finalizing ambiguous business requirements.
-- Begin application implementation only after explicit user authorization. The current phase authorizes the foundation and M1, M2 order lifecycle and idempotency, M6 payment webhooks, and M3 rider location ingestion and proximity. Later business features require further authorization.
+- Begin application implementation only after explicit user authorization. The current phase authorizes the foundation and M1, M2 order lifecycle and idempotency, M6 payment webhooks, M3 rider location ingestion and proximity, and M4 asynchronous dispatch. Later business features require further authorization.
 - Work incrementally. Prioritize correctness, concurrency safety, security and simplicity. Keep dispatch outside the READY HTTP request. Follow the documented lock order when modifying dispatch entities.
 - Preserve the agreed backend scope. Obtain approval before introducing any bonus feature. Prioritize mandatory paths and dispatch race integration tests before the simulator.
 - Keep secrets and credentials out of Git. Configure deployment secrets through the environment. Keep sensitive values out of logs.
