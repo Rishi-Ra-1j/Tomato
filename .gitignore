@@ -1,0 +1,15 @@
+node_modules/
+dist/
+coverage/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.log
+*.p12
+*.pfx
+*.jks
+.npmrc
+credentials.json
+service-account*.json

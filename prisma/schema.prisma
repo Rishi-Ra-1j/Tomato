@@ -1,0 +1,128 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  CUSTOMER
+  RESTAURANT
+  RIDER
+  ADMIN
+}
+
+enum OrderStatus {
+  PLACED
+  ACCEPTED
+  READY
+  PICKED_UP
+  DELIVERED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+}
+
+enum OfferStatus {
+  PENDING
+  ACCEPTED
+  EXPIRED
+}
+
+model User {
+  id                String             @id @default(uuid()) @db.Uuid
+  email             String             @unique
+  passwordHash      String?
+  role              Role
+  createdAt         DateTime           @default(now()) @db.Timestamptz(3)
+  restaurantProfile RestaurantProfile?
+  riderProfile      RiderProfile?
+  orders            Order[]
+}
+
+model RestaurantProfile {
+  userId String  @id @db.Uuid
+  lat    Float
+  lng    Float
+  user   User    @relation(fields: [userId], references: [id])
+  orders Order[]
+}
+
+model RiderProfile {
+  userId        String          @id @db.Uuid
+  capacity      Int
+  assignedCount Int             @default(0)
+  reservedCount Int             @default(0)
+  user          User            @relation(fields: [userId], references: [id])
+  orders        Order[]
+  offers        DispatchOffer[]
+}
+
+model Order {
+  id                 String            @id @default(uuid()) @db.Uuid
+  customerId         String            @db.Uuid
+  restaurantId       String            @db.Uuid
+  assignedRiderId    String?           @db.Uuid
+  status             OrderStatus       @default(PLACED)
+  paymentStatus      PaymentStatus     @default(PENDING)
+  refundRequired     Boolean           @default(false)
+  items              Json
+  deliveryLat        Float
+  deliveryLng        Float
+  total              Decimal           @db.Decimal(12, 2)
+  idempotencyKey     String
+  requestFingerprint String
+  createdAt          DateTime          @default(now()) @db.Timestamptz(3)
+  paidAt             DateTime?         @db.Timestamptz(3)
+  acceptedAt         DateTime?         @db.Timestamptz(3)
+  readyAt            DateTime?         @db.Timestamptz(3)
+  assignedAt         DateTime?         @db.Timestamptz(3)
+  pickedUpAt         DateTime?         @db.Timestamptz(3)
+  deliveredAt        DateTime?         @db.Timestamptz(3)
+  cancelledAt        DateTime?         @db.Timestamptz(3)
+  expectedArrivalAt  DateTime?         @db.Timestamptz(3)
+  dispatchCycle      Int               @default(0)
+  nextDispatchAt     DateTime?         @db.Timestamptz(3)
+  customer           User              @relation(fields: [customerId], references: [id])
+  restaurant         RestaurantProfile @relation(fields: [restaurantId], references: [userId])
+  assignedRider      RiderProfile?     @relation(fields: [assignedRiderId], references: [userId], onDelete: Restrict)
+  offers             DispatchOffer[]
+  payments           PaymentEvent[]
+
+  @@unique([customerId, idempotencyKey])
+  @@index([status, assignedRiderId, nextDispatchAt])
+  @@index([assignedRiderId, status])
+  @@index([restaurantId])
+}
+
+model DispatchOffer {
+  id            String       @id @default(uuid()) @db.Uuid
+  orderId       String       @db.Uuid
+  riderId       String       @db.Uuid
+  status        OfferStatus  @default(PENDING)
+  dispatchCycle Int
+  createdAt     DateTime     @default(now()) @db.Timestamptz(3)
+  expiresAt     DateTime     @db.Timestamptz(3)
+  resolvedAt    DateTime?    @db.Timestamptz(3)
+  order         Order        @relation(fields: [orderId], references: [id])
+  rider         RiderProfile @relation(fields: [riderId], references: [userId])
+
+  @@unique([orderId, dispatchCycle, riderId])
+  @@index([status, expiresAt])
+  @@index([riderId, status, expiresAt])
+}
+
+model PaymentEvent {
+  id         String   @id
+  orderId    String   @db.Uuid
+  amount     Decimal  @db.Decimal(12, 2)
+  receivedAt DateTime @default(now()) @db.Timestamptz(3)
+  order      Order    @relation(fields: [orderId], references: [id])
+
+  @@index([orderId])
+}
