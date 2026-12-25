@@ -42,3 +42,13 @@ The project owner authorized queue dispatch, rider offers, acceptance, expiratio
 ### M4 pre-commit verification
 
 Codex reviewed queue IDs, capacity lock order, recovery indexes and lifecycle cleanup, and added tests for failed queue publications after commit, early expiration deferrals, backlog progress, and shutdown. Codex changed reconciliation to advance and wrap a per-process cursor so a first batch of jobs still waiting or retrying does not hide subsequent rows. No migration or M5 work was added.
+
+## M5 tracking and ETA
+
+Codex added the owning-customer SSE route, reusable snapshots, Haversine ETA and write-once expected arrival baseline, order-specific Redis invalidations, and subscriber lifecycle management. Integration tests used real PostgreSQL, Redis and HTTP streams in isolated namespaces. Codex documented event coalescing, periodic refresh, terminal location privacy, and the approximation. The existing schema was reused and AI support was outside this milestone.
+
+Final verification applied the existing migration in the isolated M5 test schema and passed 99 tests in seven suites with open-handle detection. Typecheck, build and the Git whitespace check passed. Codex also stabilized the existing M4 outage fixture by holding the test TCP connection without completing the Redis handshake.
+
+### M5 pre-commit integration verification
+
+Codex verified that production and integration tests use the same API router, including the tracking hooks on offer acceptance and order transitions. Successful payment webhooks now publish a tracking invalidation after the payment transaction commits. Codex added regression coverage for commit visibility, replay suppression, publication and lookup failure isolation, freshness flags, terminal registry cleanup and refresh coverage beyond 25 active orders. The documentation now records the indexed active-order lookup on accepted pings. No M7 work or migration was added.

@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { createServer } from 'node:net';
+import { createServer, type Socket } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { PrismaClient, Role } from '@prisma/client';
 import { Queue } from 'bullmq';
@@ -32,8 +32,8 @@ integration('M4 dispatch with PostgreSQL, Redis and BullMQ', () => {
   const secret = randomBytes(32).toString('hex');
   const tokens = createTokens(secret, 86400);
   const config = loadConfig({
-    DATABASE_URL: databaseUrl, JWT_SECRET: secret,
-    REDIS_URL: process.env.TEST_REDIS_URL ?? process.env.REDIS_URL,
+    DATABASE_URL: databaseUrl ?? 'postgresql://localhost/postgres', JWT_SECRET: secret,
+    REDIS_URL: process.env.TEST_REDIS_URL ?? process.env.REDIS_URL ?? 'redis://127.0.0.1:6379',
     DISPATCH_OFFER_DURATION_MS: '15000',
     DISPATCH_RETRY_DELAY_MS: '500',
     DISPATCH_RECONCILIATION_INTERVAL_MS: '60000',
@@ -557,8 +557,13 @@ integration('M4 dispatch with PostgreSQL, Redis and BullMQ', () => {
   });
 
   test('preserves READY when the actual queue Redis connection cannot connect', async () => {
-    let refused = 0;
-    const unavailable = createServer(socket => { refused++; socket.destroy(); });
+    const sockets = new Set<Socket>();
+    // Hold the TCP connection without completing the Redis handshake.
+    const unavailable = createServer(socket => {
+      sockets.add(socket);
+      socket.on('error', () => {});
+      socket.once('close', () => sockets.delete(socket));
+    });
     await new Promise<void>(resolve => unavailable.listen(0, '127.0.0.1', resolve));
     const address = unavailable.address();
     if (!address || typeof address === 'string') throw new Error('Expected local TCP address');
@@ -566,7 +571,7 @@ integration('M4 dispatch with PostgreSQL, Redis and BullMQ', () => {
       ...config, REDIS_URL: 'redis://127.0.0.1:' + address.port,
     }, logger, queuePrefix);
     try {
-      await waitFor(async () => refused, count => count > 0);
+      await waitFor(async () => sockets.size, count => count > 0);
       app = buildApp(broken.scheduleDispatch);
       const acceptedOrder = await order('ACCEPTED');
       await transition(acceptedOrder.id, 'READY', restaurantId, Role.RESTAURANT).expect(200);
@@ -581,6 +586,7 @@ integration('M4 dispatch with PostgreSQL, Redis and BullMQ', () => {
       try {
         await broken.close();
       } finally {
+        for (const socket of sockets) socket.destroy();
         await new Promise<void>(resolve => unavailable.close(() => resolve()));
       }
     }

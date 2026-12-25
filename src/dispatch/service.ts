@@ -3,6 +3,7 @@ import type { Config } from '../config';
 import { HttpError } from '../http/errors';
 import type { LocationStorage } from '../locations/storage';
 import { lockOrder } from '../orders/locking';
+import type { TrackingNotifications } from '../tracking/runtime';
 import { databaseClock, lockOffer, lockRider } from './locking';
 
 type Settings = Pick<Config, 'DISPATCH_OFFER_DURATION_MS' | 'DISPATCH_RETRY_DELAY_MS'>;
@@ -43,7 +44,9 @@ function accepted(offer: DispatchOffer) {
   return { offer_id: offer.id, order_id: offer.orderId, rider_id: offer.riderId, status: OfferStatus.ACCEPTED };
 }
 
-export function createDispatchService(database: PrismaClient, locations: LocationStorage, config: Settings) {
+export function createDispatchService(
+  database: PrismaClient, locations: LocationStorage, config: Settings, tracking?: TrackingNotifications,
+) {
   async function lockedOffer(transaction: Prisma.TransactionClient, reference: DispatchOffer) {
     const order = await lockOrder(transaction, reference.orderId);
     const rider = await lockRider(transaction, reference.riderId);
@@ -136,9 +139,11 @@ export function createDispatchService(database: PrismaClient, locations: Locatio
         freshness = 'unavailable';
       }
 
-      return database.$transaction(async transaction => {
+      const result = await database.$transaction(async transaction => {
         const { order, rider, offer } = await lockedOffer(transaction, reference);
-        if (offer.status === OfferStatus.ACCEPTED && order.assignedRiderId === riderId) return accepted(offer);
+        if (offer.status === OfferStatus.ACCEPTED && order.assignedRiderId === riderId) {
+          return { response: accepted(offer), assigned: false };
+        }
         if (offer.status !== OfferStatus.PENDING || !dispatchable(order)) throw conflict();
         const now = await databaseClock(transaction);
         if (now >= offer.expiresAt) throw conflict();
@@ -157,8 +162,10 @@ export function createDispatchService(database: PrismaClient, locations: Locatio
         await transaction.order.update({
           where: { id: order.id }, data: { assignedRiderId: riderId, assignedAt: now, nextDispatchAt: null },
         });
-        return accepted(offer);
+        return { response: accepted(offer), assigned: true };
       });
+      if (result.assigned) await tracking?.assignment(result.response.order_id);
+      return result.response;
     },
 
     async expire(offerId: string): Promise<ExpireResult> {

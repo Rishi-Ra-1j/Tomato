@@ -8,6 +8,7 @@ import { createDispatchQueue } from './dispatch/queue';
 import { createDispatchService } from './dispatch/service';
 import { createLocationStorage } from './locations/storage';
 import { createClients } from './infrastructure/clients';
+import { createTrackingRuntime } from './tracking/runtime';
 
 async function main() {
   const config = loadConfig(process.env);
@@ -18,10 +19,12 @@ async function main() {
   });
   const dispatch = createDispatchService(clients.postgres, locations, config);
   const queue = createDispatchQueue(clients.postgres, dispatch, config, logger);
-  const api = apiRoutes(config, clients.postgres, clients.redis, logger, undefined, queue.scheduleDispatch);
+  const tracking = createTrackingRuntime(clients.postgres, clients.redis, locations, config, logger);
+  const api = apiRoutes(config, clients.postgres, clients.redis, logger, undefined, queue.scheduleDispatch, tracking);
   const server = createServer(createApp({ checks: clients.checks, logger, api }));
   clients.start();
   queue.start();
+  tracking.start();
 
   let shuttingDown = false;
   function shutdown(exitCode: number) {
@@ -32,10 +35,11 @@ async function main() {
       logger.error('Shutdown deadline exceeded');
       process.exit(1);
     }, 5000);
+    const trackingClosed = tracking.close();
     const drain = setTimeout(() => server.closeAllConnections(), 3000);
     server.close(() => {
       clearTimeout(drain);
-      void queue.close().finally(() => clients.close()).catch(() => {
+      void Promise.all([trackingClosed, queue.close()]).finally(() => clients.close()).catch(() => {
         logger.error('Dependency shutdown failed');
         process.exitCode = 1;
       }).finally(() => clearTimeout(deadline));

@@ -196,6 +196,31 @@ export const openapi = {
         },
       },
     },
+    '/api/orders/{id}/track': {
+      get: {
+        summary: 'Stream authoritative tracking snapshots as the owning customer',
+        description: 'The named events are snapshot, status, assignment and location. Each data field is a JSON tracking snapshot. Comment heartbeats keep the connection alive. Terminal orders send their final state and close. Reconnect for a current snapshot.',
+        security: bearer,
+        parameters: [orderId],
+        responses: {
+          '200': {
+            description: 'Server-sent tracking events',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', example: 'no-cache, no-transform' } },
+              'X-Accel-Buffering': { schema: { type: 'string', example: 'no' } },
+            },
+            content: {
+              'text/event-stream': {
+                schema: { type: 'string' },
+                example: 'event: snapshot\ndata: {"order_id":"00000000-0000-4000-a000-000000000001","status":"READY","payment_status":"PAID","dispatch_status":"UNASSIGNED","rider_id":null,"rider_location":null,"rider_online":null,"eta_seconds":null,"estimated_arrival_at":null,"expected_arrival_at":null,"updated_at":"2026-01-01T00:00:00.000Z"}\n\n',
+              },
+            },
+          },
+          '400': invalidInput, '401': unauthorized, '403': forbidden, '404': missingOrder,
+          '503': { description: 'Tracking is shutting down' },
+        },
+      },
+    },
     '/api/orders/{id}/status': {
       post: {
         summary: 'Advance an order through an authorized transition',

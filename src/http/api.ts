@@ -14,10 +14,12 @@ import { createLocationStorage } from '../locations/storage';
 import { HttpError } from './errors';
 import { orderRoutes } from '../orders/routes';
 import { paymentRoutes } from '../payments/routes';
+import { trackingRoutes } from '../tracking/routes';
+import type { TrackingRuntime } from '../tracking/runtime';
 
 export function apiRoutes(
   config: Config, database: PrismaClient, redis: Redis, logger: Logger,
-  locationPrefix?: string, scheduleDispatch?: ScheduleDispatch,
+  locationPrefix?: string, scheduleDispatch?: ScheduleDispatch, tracking?: TrackingRuntime,
 ) {
   const router = Router();
   const { issue, authenticate } = createTokens(config.JWT_SECRET, config.JWT_TTL_SECONDS);
@@ -26,11 +28,14 @@ export function apiRoutes(
     offlineAfterSeconds: config.RIDER_OFFLINE_THRESHOLD_SECONDS,
     searchRadiusKm: config.DISPATCH_SEARCH_RADIUS_KM,
   });
-  router.use('/riders', riderLocationRoutes(database, locations, authenticate));
-  router.use('/riders', offerRoutes(createDispatchService(database, locations, config), authenticate));
+  router.use('/riders', riderLocationRoutes(database, locations, authenticate, tracking?.notifications));
+  router.use('/riders', offerRoutes(createDispatchService(database, locations, config, tracking?.notifications), authenticate));
   router.use('/auth', json, authRoutes(database, issue));
-  router.use('/orders', orderRoutes(database, authenticate, logger, scheduleDispatch));
-  router.use('/payments', paymentRoutes(database, config.PAYMENT_WEBHOOK_SECRET, config.PAYMENT_SIGNATURE_TOLERANCE_SECONDS));
+  if (tracking) router.use('/orders', trackingRoutes(tracking, authenticate));
+  router.use('/orders', orderRoutes(database, authenticate, logger, scheduleDispatch, tracking?.notifications));
+  router.use('/payments', paymentRoutes(
+    database, config.PAYMENT_WEBHOOK_SECRET, config.PAYMENT_SIGNATURE_TOLERANCE_SECONDS, tracking?.notifications,
+  ));
   if (config.EVAL_ACTORS_ENABLED) {
     router.use('/eval', json, evaluatorRoutes({
       database,

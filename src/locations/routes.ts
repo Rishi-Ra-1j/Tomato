@@ -4,12 +4,13 @@ import { z } from 'zod';
 import { requireRole } from '../auth/tokens';
 import { HttpError } from '../http/errors';
 import { validate } from '../http/validation';
+import type { TrackingNotifications } from '../tracking/runtime';
 import { coordinatesSchema, type LocationStorage } from './storage';
 
 const uuid = z.string().uuid().transform(value => value.toLowerCase());
 
 export function riderLocationRoutes(
-  database: PrismaClient, locations: LocationStorage, authenticate: RequestHandler,
+  database: PrismaClient, locations: LocationStorage, authenticate: RequestHandler, tracking?: TrackingNotifications,
 ) {
   const router = Router();
 
@@ -27,6 +28,7 @@ export function riderLocationRoutes(
       throw new HttpError(503, 'DEPENDENCY_UNAVAILABLE', 'Rider location storage is unavailable');
     });
     if (!current) throw new HttpError(503, 'DEPENDENCY_UNAVAILABLE', 'Rider location storage is unavailable');
+    if (current.accepted) await tracking?.location(id);
     response.json({
       rider_id: id,
       lat: current.lat,

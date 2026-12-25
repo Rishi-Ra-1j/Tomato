@@ -4,7 +4,7 @@ Tomato Live is a backend hiring assessment for order dispatch and live rider tra
 
 ## Current status
 
-The project foundation provides environment validation, database and Redis clients, the initial database migration, structured logging, health and readiness endpoints, and Swagger UI. M1 adds JWT authentication, login, reusable role checks, evaluator actor provisioning and development seed accounts. M2 adds order creation, retrieval and status transitions. M6 adds signed payment webhooks. M3 adds rider location ingestion and internal online proximity search. M4 adds BullMQ dispatch, rider offers, acceptance and recovery. Live tracking, ETA and AI support are pending.
+The project foundation provides environment validation, database and Redis clients, the initial database migration, structured logging, health and readiness endpoints, and Swagger UI. M1 adds JWT authentication, login, reusable role checks, evaluator actor provisioning and development seed accounts. M2 adds order creation, retrieval and status transitions. M6 adds signed payment webhooks. M3 adds rider location ingestion and internal online proximity search. M4 adds BullMQ dispatch, rider offers, acceptance and recovery. M5 adds authenticated SSE tracking and approximate ETAs. AI support is pending.
 
 The [public assessment brief](docs/problem-statement.md) redacts the evaluator webhook signing value. Use the original evaluator materials to configure it through the deployment environment when payment support is implemented. The [specification](docs/specification.md) and [architecture](ARCHITECTURE.md) describe the planned behavior.
 
@@ -50,7 +50,7 @@ For POST /api/payments/webhook, set PAYMENT_WEBHOOK_SECRET in the environment. U
 
 Send POST /api/riders/:id/location with the owning rider's Bearer token and a JSON body containing lat and lng. The response reports rider_id, lat, lng and last_seen_at for the observation accepted by Redis. If an older observation is ignored, the response reports the current stored coordinates and timestamp.
 
-The location keys are tomato:riders:geo and tomato:riders:last-seen. RIDER_OFFLINE_THRESHOLD_SECONDS defaults to 60 and DISPATCH_SEARCH_RADIUS_KM defaults to 5. Proximity search is internal. Rider capacity is managed in PostgreSQL.
+The location keys are tomato:riders:geo and tomato:riders:last-seen. RIDER_OFFLINE_THRESHOLD_SECONDS defaults to 60 and DISPATCH_SEARCH_RADIUS_KM defaults to 5. Proximity search is internal. Rider capacity is managed in PostgreSQL. Each accepted ping performs an additional indexed lookup of active orders assigned to the rider for tracking notifications. Older ignored pings skip that lookup.
 
 ## Dispatch and rider offers
 
@@ -59,6 +59,31 @@ The API process starts a BullMQ worker and a reconciler. The worker discovers ne
 Use the rider's Bearer token for GET /api/riders/:id/offers, which returns {"offers":[{"offer_id","order_id"}]}. POST /api/riders/:id/offers/:offerId/accept takes no body. HTTP 200 returns offer_id, order_id, rider_id and status ACCEPTED. A winning acceptance can be replayed after delivery. New accepts at or after the deadline return 409, even before expiration has released the reservation.
 
 The defaults are DISPATCH_WORKER_CONCURRENCY=10, DISPATCH_OFFER_DURATION_MS=30000, DISPATCH_RETRY_DELAY_MS=5000, and DISPATCH_RECONCILIATION_INTERVAL_MS=5000. Nearby search uses the M3 radius and freshness settings. Lost queue work is recovered from PostgreSQL at startup and on each reconciliation interval. The API drains HTTP requests and then closes the dispatch worker, queue and dependency connections during shutdown.
+
+## Live order tracking
+
+Open GET /api/orders/:id/track using the owning customer's Bearer token. The following example uses PowerShell environment variables.
+
+```powershell
+curl.exe -N -H "Authorization: Bearer $env:CUSTOMER_TOKEN" "http://127.0.0.1:3000/api/orders/$env:ORDER_ID/track"
+```
+
+Native browser EventSource cannot set Authorization headers directly. Use an authenticated fetch-based SSE client in the browser. Keep tokens out of URLs.
+
+Every named event carries a full snapshot. For example, an initial read of a ready order awaiting assignment can look like this.
+
+```text
+event: snapshot
+data: {"order_id":"00000000-0000-4000-a000-000000000001","status":"READY","payment_status":"PAID","dispatch_status":"UNASSIGNED","rider_id":null,"rider_location":null,"rider_online":null,"eta_seconds":null,"estimated_arrival_at":null,"expected_arrival_at":null,"updated_at":"2026-01-01T00:00:00.000Z"}
+
+: heartbeat
+```
+
+Subsequent events are status, assignment and location. A delivered or cancelled order sends its final state and closes the stream. Reconnection starts with a new snapshot. Pub/Sub signals can be lost, and the API coalesces updates and refreshes open streams periodically. Clients receive current state without historical replay.
+
+ETA uses Haversine distance in kilometers multiplied by TRACKING_ROAD_MULTIPLIER (1.3 by default), divided by TRACKING_AVERAGE_SPEED_KMH (20 by default), then converted to rounded seconds. Before pickup the legs are rider to restaurant and restaurant to destination. After pickup the calculation uses the rider-to-destination distance. It approximates distance without road routing, traffic, or restaurant wait time. The first usable assignment-time estimate, or a later fresh observation during an active order, initializes expected_arrival_at once. Live estimates continue to change independently.
+
+TRACKING_HEARTBEAT_MS defaults to 15000 and TRACKING_REFRESH_MS to 5000. The refresh timer rotates through up to 25 open orders per tick. A larger set of active streams can take multiple ticks to cover.
 
 ## Verification
 

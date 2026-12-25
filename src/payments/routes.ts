@@ -7,6 +7,7 @@ import type { RawBodyRequest } from '../http/raw-json';
 import { validate } from '../http/validation';
 import { lockOrder } from '../orders/locking';
 import { money, readMoneyPayload } from '../orders/money';
+import type { TrackingNotifications } from '../tracking/runtime';
 
 const paymentSchema = z.object({
   id: z.string().min(1).max(255).regex(/^[\x21-\x7e]+$/),
@@ -36,7 +37,10 @@ function duplicatePayment() {
   return new HttpError(409, 'PAYMENT_CONFLICT', 'Payment event already received or order already paid');
 }
 
-export function paymentRoutes(database: PrismaClient, secret: string | undefined, tolerance: number) {
+export function paymentRoutes(
+  database: PrismaClient, secret: string | undefined, tolerance: number,
+  tracking?: Pick<TrackingNotifications, 'status'>,
+) {
   const router = Router();
   router.post('/webhook', async (request, response) => {
     if (!secret) throw new HttpError(503, 'PAYMENT_UNAVAILABLE', 'Payment webhook is unavailable');
@@ -74,6 +78,7 @@ export function paymentRoutes(database: PrismaClient, secret: string | undefined
       throw error;
     }
 
+    await tracking?.status(event.data.order_id);
     response.json({ received: true });
   });
   return router;

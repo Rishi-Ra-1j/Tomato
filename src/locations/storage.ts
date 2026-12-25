@@ -11,6 +11,8 @@ export type Coordinates = z.infer<typeof coordinatesSchema>;
 type RiderLocation = Coordinates & { id: string };
 type Observation = RiderLocation & { lastSeenAt: number };
 type RedisObservation = [string, string, string | number];
+type WriteObservation = Observation & { accepted: boolean };
+type RedisWriteObservation = [...RedisObservation, number];
 type NearbyRider = { id: string; distanceKm: number };
 export type LocationStorage = ReturnType<typeof createLocationStorage>;
 
@@ -23,7 +25,7 @@ export function createLocationStorage(
   const lastSeenKey = `${prefix}:riders:last-seen`;
   const cutoff = (now: number) => now - offlineAfterSeconds * 1000;
 
-  function observation(id: string, values: RedisObservation): Observation {
+  function observation(id: string, values: RedisObservation | RedisWriteObservation): Observation {
     const [lng, lat, lastSeenAt] = values;
     return { id, lng: Number(lng), lat: Number(lat), lastSeenAt: Number(lastSeenAt) };
   }
@@ -39,7 +41,7 @@ export function createLocationStorage(
   }
 
   return {
-    async write(locations: RiderLocation[], observedAt = Date.now()): Promise<Observation[]> {
+    async write(locations: RiderLocation[], observedAt = Date.now()): Promise<WriteObservation[]> {
       if (!locations.length) return [];
       // Return the accepted sample, or the current stored sample if the write was older.
       const results = await redis.eval(`
@@ -51,20 +53,22 @@ export function createLocationStorage(
           if not previous or tonumber(previous) <= timestamp then
             redis.call('GEOADD', KEYS[1], lng, lat, id)
             redis.call('ZADD', KEYS[2], timestamp, id)
-            result[#result+1] = {lng, lat, timestamp}
+            result[#result+1] = {lng, lat, timestamp, 1}
           else
             local point = redis.call('GEOPOS', KEYS[1], id)[1]
             if not point then
               return redis.error_reply('Rider freshness has no corresponding location')
             end
-            result[#result+1] = {point[1], point[2], previous}
+            result[#result+1] = {point[1], point[2], previous, 0}
           end
         end
         return result
       `, 2, geoKey, lastSeenKey, observedAt,
-      ...locations.flatMap(({ id, lng, lat }) => [id, lng, lat])) as RedisObservation[];
+      ...locations.flatMap(({ id, lng, lat }) => [id, lng, lat])) as RedisWriteObservation[];
 
-      return results.map((values, index) => observation(locations[index]!.id, values));
+      return results.map((values, index) => ({
+        ...observation(locations[index]!.id, values), accepted: values[3] === 1,
+      }));
     },
 
     get,

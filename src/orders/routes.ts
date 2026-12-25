@@ -13,6 +13,7 @@ import { coordinatesSchema } from '../locations/storage';
 import { lockOrder } from './locking';
 import { maximumMoney, money, readMoneyPayload } from './money';
 import { serializeOrder } from './serializer';
+import type { TrackingNotifications } from '../tracking/runtime';
 
 const uuid = z.string().uuid().transform(value => value.toLowerCase());
 const idempotencyKey = z.string().min(1).max(128).regex(/^[!-+\x2d-~]+$/);
@@ -46,7 +47,10 @@ const transitions: Partial<Record<OrderStatus, Partial<Record<OrderStatus, (keyo
   PICKED_UP: { DELIVERED: ['rider'] },
 };
 
-export function orderRoutes(database: PrismaClient, authenticate: RequestHandler, logger: Logger, scheduleDispatch?: ScheduleDispatch) {
+export function orderRoutes(
+  database: PrismaClient, authenticate: RequestHandler, logger: Logger,
+  scheduleDispatch?: ScheduleDispatch, tracking?: TrackingNotifications,
+) {
   const router = Router();
   router.use(authenticate);
 
@@ -160,6 +164,7 @@ export function orderRoutes(database: PrismaClient, authenticate: RequestHandler
         logger.warn({ orderId: updated.id }, 'READY order enqueue failed; reconciliation will retry');
       }
     }
+    await tracking?.status(updated.id);
     response.json(serializeOrder(updated, true));
   });
 

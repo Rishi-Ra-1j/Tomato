@@ -20,6 +20,10 @@ const environmentSchema = z.object({
   DISPATCH_OFFER_DURATION_MS: z.coerce.number().int().positive().max(86400000).default(30000),
   DISPATCH_RETRY_DELAY_MS: z.coerce.number().int().positive().max(86400000).default(5000),
   DISPATCH_RECONCILIATION_INTERVAL_MS: z.coerce.number().int().positive().default(5000),
+  TRACKING_HEARTBEAT_MS: z.coerce.number().int().positive().max(2147483647).default(15000),
+  TRACKING_REFRESH_MS: z.coerce.number().int().positive().max(2147483647).default(5000),
+  TRACKING_ROAD_MULTIPLIER: z.coerce.number().finite().positive().max(100).default(1.3),
+  TRACKING_AVERAGE_SPEED_KMH: z.coerce.number().finite().min(0.1).max(200).default(20),
 });
 
 export function loadConfig(environment: NodeJS.ProcessEnv) {
