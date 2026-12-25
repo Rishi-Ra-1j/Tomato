@@ -20,3 +20,13 @@ Codex applied the migration and verified its indexes and constraints in PostgreS
 ## Pre-commit review
 
 Codex prepared the local setup README and reviewed first-commit candidates for credentials. At the project owner?s direction, the public assessment copy redacts only the evaluator webhook signing value. Use the original evaluator materials to configure that value through deployment environment variables. The assessment contract is preserved.
+
+## M1 authentication and evaluator provisioning
+
+The project owner authorized M1 and provided the login, JWT, evaluator and test requirements. Codex added HS256 Bearer authentication, role middleware, bcrypt login, explicit development seeds, and evaluator actor provisioning with Redis GEO and freshness storage. Codex chose 250 m coordinate generation, a default combined limit of 1000 actors and a default maximum rider capacity of 20. Codex documented scoped compensation and its cross-store limitations. The approved schema and migration were reused.
+
+The full suite exercised live PostgreSQL in a separate schema and Redis with per-run keys, including a bulk 100-rider request and a Redis write failure. Codex also checked repeat seeding in a second isolated schema. No development data was reset or truncated. No commits or pushes were made.
+
+## M2 orders and M6 payments
+
+The project owner approved M2 and M6 and supplied the contracts and concurrency criteria. Codex implemented order creation, retrieval and transitions, exact decimal validation, raw-body payment verification and PostgreSQL transaction handling. Codex selected documented input limits, status response details and the webhook acknowledgement body. The existing Prisma schema and migration were reused. Codex wrote integration tests with isolated fixtures and exercised parallel creates, status transitions, delivery, payment replay and cancellation races. No dispatch worker or later business feature was added.

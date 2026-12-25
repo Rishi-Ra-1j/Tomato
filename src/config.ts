@@ -7,6 +7,12 @@ const environmentSchema = z.object({
   LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent']).default('info'),
   DATABASE_URL: z.string().url().regex(/^postgres(?:ql)?:\/\//),
   REDIS_URL: z.string().url().regex(/^rediss?:\/\//),
+  JWT_SECRET: z.string().min(32),
+  JWT_TTL_SECONDS: z.coerce.number().int().min(1).max(2147483647).default(86400),
+  PAYMENT_WEBHOOK_SECRET: z.string().refine(value => value.trim().length > 0).optional().or(z.literal('').transform(() => undefined)),
+  PAYMENT_SIGNATURE_TOLERANCE_SECONDS: z.coerce.number().int().min(1).max(86400).default(300),
+  EVAL_MAX_ACTORS: z.coerce.number().int().min(1).max(5000).default(1000),
+  EVAL_MAX_RIDER_CAPACITY: z.coerce.number().int().min(1).max(2147483647).default(20),
   EVAL_ACTORS_ENABLED: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
   DISPATCH_RECONCILIATION_INTERVAL_MS: z.coerce.number().int().positive().default(5000),
 });

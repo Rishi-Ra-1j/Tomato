@@ -52,7 +52,7 @@ When a transaction touches dispatch entities, acquire row locks in **Order → R
 | Operation | Atomic work and follow-up |
 | --- | --- |
 | Create order | Validate and canonicalize, calculate exact total, insert using the customer-key uniqueness constraint. Resolve a concurrent unique conflict against the committed fingerprint and existing order. |
-| Mark READY | Lock order, revalidate actor and transition, record READY and commit. Enqueue after commit. Reconciliation covers a missed enqueue. |
+| Mark READY | Lock order, revalidate actor and transition, and commit READY with readyAt and nextDispatchAt. The future async worker will discover scheduled READY orders. |
 | Create offer | Query GEO and freshness before the transaction. Lock order and candidate rider, recheck order, candidate capacity and cycle eligibility, insert a pending offer and increment reservedCount together. After commit schedule delayed expiration. If a candidate loses its last capacity unit, consider the next candidate. |
 | Accept offer | Check Redis freshness immediately before the transaction. Lock order, rider and offer. Resolve a repeat of the winning acceptance even after delivery. For new acceptance, require the observed freshness check and recheck ownership, pending state, unassigned READY order and reservation. Evaluate expiration using current time after lock acquisition. An acceptance that waits on locks past the deadline must fail. Update offer, order and both counts in one transaction. |
 | Expire offer | Under the same lock order, require a pending offer at or beyond the deadline. Mark expired and decrement reservedCount in one transaction. Queue next dispatch after commit. An early job must leave expiry scheduled or recoverable. |
@@ -70,7 +70,7 @@ Use PostgreSQL clock_timestamp() after locking for the acceptance and expiration
 - Pub/Sub provides best-effort live delivery. Subscribe and handle the snapshot boundary with ordering metadata so an older buffered event cannot overwrite newer state. Reconnect reads durable order state and current Redis location. Resolve rider-to-order visibility for active authorized streams and stop routing updates after terminal status.
 - Emit structured logs for dispatch attempts, lock or invariant failures, recovery, webhook outcomes and provider failures. Keep secrets, credentials and raw customer data out of logs. Health should make dependency failures diagnosable. Define startup and shutdown behavior so work interrupted by a restart stays recoverable.
 
-Evaluator provisioning commits distinct actors and initializes fresh Redis rider locations before returning tokens. Redis failure returns an error. Any already committed actors remain inaccessible through that response, and a retry creates distinct actors.
+Evaluator provisioning commits distinct actors and initializes fresh Redis rider locations before returning tokens. Redis failure returns 503 before any tokens are returned. Compensation targets only newly generated user IDs and Redis members. A process crash, ambiguous acknowledgement or compensation failure can leave orphan records. A retry creates distinct actors.
 
 SSE uses snapshot, status, assignment, location and heartbeat events. ETA is in seconds. Send final terminal status before closing the stream. The expected-arrival baseline stays stable for lateness classification. See the specification for thresholds and open precedence details.
 

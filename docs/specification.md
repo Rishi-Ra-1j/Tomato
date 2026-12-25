@@ -1,6 +1,6 @@
 # Tomato Live project specification
 
-[Original assessment brief](problem-statement.md) governs evaluation. This document records the project owner's approved rules for the foundation. Sections labeled **Open** identify details still awaiting approval.
+[Original assessment brief](problem-statement.md) governs evaluation. This document records the project owner's approved foundation and milestone rules. Sections labeled **Open** identify details still awaiting approval.
 
 ## Scope and assessment coverage
 
@@ -22,9 +22,9 @@ Methods, mandatory route paths, evaluator field names, the idempotency header, w
 
 | Endpoint | Body, result and authorization |
 | --- | --- |
-| `POST /api/orders` | CUSTOMER. Requires `Idempotency-Key`. Body has `restaurant_id`, nonempty `items` of `{name, quantity, price}`, and `delivery_location: {lat, lng}`. Returns top-level order JSON including `id`, `status`, `total`. |
+| `POST /api/orders` | CUSTOMER. Requires `Idempotency-Key`. Body has `restaurant_id`, nonempty `items` of `{name, quantity, price}`, and `delivery_location: {lat, lng}`. Returns `id`, `status`, `total`, `payment_status`, `dispatch_status`, and `rider_id` at the top level. |
 | `POST /api/orders/:id/status` | Body `{"status":"READY"}` or another valid status. Actor and transition must match the matrix below. |
-| `GET /api/orders/:id` | Order JSON includes top-level `id`, `status`, `total`. Proposed read access is owning customer, owning restaurant, assigned rider and admin. |
+| `GET /api/orders/:id` | Order JSON includes top-level `id`, `status`, `total`. Read access is available to the owning customer, owning restaurant, assigned rider and admin. The response adds the restaurant ID, items, delivery coordinates and lifecycle timestamps to the creation summary. |
 | `POST /api/riders/:id/location` | Rider identified by `:id`. Body `{"lat":number,"lng":number}`. Record valid coordinates with server receipt time. |
 | `GET /api/riders/:id/offers` | Rider identified by `:id`. Return `{"offers":[{"offer_id","order_id"}]}` for pending, unexpired offers. |
 | `POST /api/riders/:id/offers/:offerId/accept` | Rider identified by `:id` and owner of the offer. Suggested empty body and order JSON on success. |
@@ -33,30 +33,33 @@ Methods, mandatory route paths, evaluator field names, the idempotency header, w
 | `POST /api/payments/webhook` | Body `{"id","type":"payment.succeeded","data":{"order_id","amount"}}`. Header `X-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")>`. Configure the signing value from the original evaluator materials via the deployment environment. The public brief redacts the literal value. |
 | `POST /api/support/ask` | Proposed owning customer. Body `{"order_id":"uuid","question":"Where is my order?"}`. |
 | `/docs` | OpenAPI documentation. |
-| Development login, health and ops classification | Include seeded development accounts and login in a later phase. GET /health reports liveness and GET /ready reports dependency readiness. GET /api/admin/orders/:id/delay is ADMIN-only. Login and delay response schemas are open. |
+| `POST /api/auth/login` | Public. Accepts email and password. Returns `{"token":"jwt","user":{"id":"uuid","role":"CUSTOMER"}}` with the authenticated role. Invalid credentials and passwordless actors share the same 401 response. |
+| Development seeds, health and ops classification | Seeded development accounts are available with the explicit development seed command. GET /health reports liveness and GET /ready reports dependency readiness. GET /api/admin/orders/:id/delay is ADMIN-only. Delay response schema is open. |
 
 Validate coordinates against supported geographic bounds, quantities as positive integers and prices as valid INR decimals. Document the Redis GEO latitude range. The approved error shape is `{"error":{"code":"...","message":"..."}}`. Use 400 for invalid input, 401 for invalid authentication or signature, 403 for forbidden operations, 404 for missing resources, and 409 for state conflicts. Creation uses 201 and a matching retry uses 200. OpenAPI should identify proposed schemas explicitly. If evaluator samples become available, verify the schemas against them and update the contract deliberately. Avoid accepting undocumented aliases or coercing arbitrary input to guess at evaluator expectations.
 
-Use INR with at most two decimal places, DECIMAL(12,2) storage and JSON numbers in responses. Actor provisioning initializes fresh Redis locations before returning success. Database and Redis updates cannot commit atomically together. If Redis fails, return an error without tokens. Any database actors already committed remain inaccessible through that response. A subsequent request creates new actors.
+Use INR with at most two decimal places, DECIMAL(12,2) storage and JSON numbers in responses. Actor provisioning initializes fresh Redis locations before returning success. Database and Redis updates cannot commit atomically together. If PostgreSQL or Redis provisioning fails, return 503 without tokens. After a Redis failure, attempt to remove only the generated users, profiles and Redis location members from that request. A timeout can leave the Redis outcome uncertain, and a process crash or cleanup failure can leave orphan records. A subsequent request creates new actors.
 
-**Open** Confirm evaluator samples, undocumented payload details, token lifetime, actor coordinate spread and the login contract.
+Tokens use HS256 with a private signing secret and configurable lifetime, defaulting to 24 hours. Emails are trimmed and lowercased. Evaluator users have null password hashes. The route is public when enabled and otherwise returns 404. Provisioning returns 201, allows zero for individual categories and requires a positive combined count. The defaults are 1000 actors per request and rider capacity at most 20. Restaurant and rider positions are within 250 m of the supplied point, with latitude clipped at the Redis GEO boundary. Redis keys are tomato:riders:geo and tomato:riders:last-seen. Timestamps are server-observed Unix milliseconds.
+
+**Open** Confirm undocumented evaluator payload details for subsequent milestones.
 
 ## Orders and payments
 
-Orders start PLACED. Compute the total server-side with exact decimal arithmetic as the sum of quantity × price, in INR. Client-supplied prices are an explicit mock-system limitation. Menu management is out of scope. Enforce uniqueness of customer plus idempotency key in PostgreSQL. Compare a canonical fingerprint of validated input. A matching retry returns the existing order. A different payload using the same key returns 409. Keep payment status separate from fulfillment and derive dispatch state from the order, assignment and offers where possible.
+Orders start PLACED. Compute the total server-side with exact decimal arithmetic as the sum of quantity × price, in INR. Client-supplied prices are an assessment simplification. A production system would use a trusted restaurant catalog. The API accepts 1 to 50 item lines with trimmed names of 1 to 120 characters, integer quantities of 1 to 1000 and nonnegative INR prices with at most two significant fractional places. Totals must be positive and no greater than 9999999999.99. Delivery coordinates use the Redis GEO latitude range. Idempotency keys are 1 to 128 visible ASCII characters excluding commas. Payload property order does not affect the fingerprint. Item array order is significant. Enforce uniqueness of customer plus idempotency key in PostgreSQL. Compare a canonical fingerprint of validated input. A matching retry returns the existing order. A different payload using the same key returns 409. Keep payment status separate from fulfillment and derive dispatch state from the order, assignment and offers where possible.
 
 | From | To | Actor and conditions |
 | --- | --- | --- |
 | PLACED | ACCEPTED | Owning restaurant, payment PAID |
-| ACCEPTED | READY | Owning restaurant, queue dispatch after commit |
+| ACCEPTED | READY | Owning restaurant, record readyAt and nextDispatchAt in the same transaction |
 | READY | PICKED_UP | Assigned rider |
 | PICKED_UP | DELIVERED | Assigned rider, release assigned capacity in the same transaction |
 | PLACED | CANCELLED | Owning customer or restaurant |
 | ACCEPTED | CANCELLED | Owning restaurant |
 
-Reject all other transitions. CANCELLED and DELIVERED are terminal. Offer acceptance assigns the rider while the order remains READY. Refunds are out of scope.
+Reject all other transitions. CANCELLED and DELIVERED are terminal. The future async worker will consume READY orders using nextDispatchAt. Offer acceptance will assign the rider while the order remains READY. Delivery keeps the assigned rider for historical access and decrements assigned capacity exactly once. Cancellation of a paid order records refundRequired. Actual refunds are out of scope.
 
-Validate signature syntax and the signed timestamp within five minutes of server time. Verify HMAC against the exact bytes with constant-time comparison and validate the event payload. Reject event ID replays, unknown orders and amount mismatches. Record event ID and update payment state atomically. A successful payment sets PAID and leaves order status unchanged.
+Validate signature syntax and the signed timestamp within the configured PAYMENT_SIGNATURE_TOLERANCE_SECONDS, defaulting to 300 seconds in either direction. The boundary is inclusive. Verify HMAC against the exact bytes with constant-time comparison and validate the event payload. Reject event ID replays, unknown orders and amount mismatches. Event IDs are 1 to 255 visible ASCII characters. Record event ID and update payment state atomically. Successful delivery of a webhook returns HTTP 200 with `{"received":true}`. Invalid signatures return 401, amount mismatches return 400 and unknown orders return 404. If the signing secret is absent, the webhook returns 503. A successful payment sets PAID and leaves order status unchanged.
 
 Reject duplicate event IDs and distinct successful events for an already-paid order with 409 and no additional payment effects. A first valid payment received after cancellation is recorded and marks the payment PAID and refundRequired, with order status remaining CANCELLED.
 

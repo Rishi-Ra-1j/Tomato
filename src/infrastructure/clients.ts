@@ -15,6 +15,8 @@ export function createClients(config: Config, logger: Logger) {
   redis.on('error', () => logger.warn('Redis connection error'));
 
   return {
+    postgres,
+    redis,
     start() {
       void redis.connect().catch(() => logger.warn('Redis initial connection failed'));
     },

@@ -4,7 +4,7 @@ Tomato Live is a backend hiring assessment for order dispatch and live rider tra
 
 ## Current status
 
-The project foundation provides environment validation, database and Redis clients, the initial database migration, structured logging, health and readiness endpoints, and Swagger UI. Authentication, order handling, payments, dispatch, tracking and AI support are pending.
+The project foundation provides environment validation, database and Redis clients, the initial database migration, structured logging, health and readiness endpoints, and Swagger UI. M1 adds JWT authentication, login, reusable role checks, evaluator actor provisioning and development seed accounts. M2 adds order creation, retrieval and status transitions. M6 adds signed payment webhooks. Rider pings, dispatch, tracking and AI support are pending.
 
 The [public assessment brief](docs/problem-statement.md) redacts the evaluator webhook signing value. Use the original evaluator materials to configure it through the deployment environment when payment support is implemented. The [specification](docs/specification.md) and [architecture](ARCHITECTURE.md) describe the planned behavior.
 
@@ -17,10 +17,34 @@ Copy-Item .env.example .env
 npm ci
 docker compose up -d --wait
 npm run db:deploy
+# Set JWT_SECRET in .env before starting the API.
 npm run dev
 ```
 
 For an existing checkout, keep your local .env and review it against the example. The Compose credentials are for local development only. PostgreSQL binds to localhost port 15432 and Redis binds to localhost port 6379.
+
+## Development accounts and evaluator setup
+
+Set JWT_SECRET in .env to a private random value of at least 32 characters. A local value can be generated with `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`. To seed local accounts, set DEV_SEED_PASSWORD in .env to a private development password of at least 12 characters and at most 72 UTF-8 bytes, then run `npm run db:seed:dev`. This creates or updates customer@tomato.test, restaurant@tomato.test, rider@tomato.test and admin@tomato.test. All four use the configured development seed password. Startup never runs the seed.
+
+With the API running, send POST /api/auth/login with the chosen account email and password. For example, after setting DEV_SEED_PASSWORD in your PowerShell environment to match .env, capture the result without printing the token.
+
+```powershell
+$login = Invoke-RestMethod http://127.0.0.1:3000/api/auth/login -Method Post -ContentType 'application/json' -Body (@{
+  email = 'customer@tomato.test'
+  password = $env:DEV_SEED_PASSWORD
+} | ConvertTo-Json -Compress)
+```
+
+Use the returned token in an Authorization header as Bearer followed by the token. The default lifetime is 24 hours and JWT_TTL_SECONDS configures it.
+
+Enable EVAL_ACTORS_ENABLED only in the evaluator environment. The enabled route deliberately accepts requests without a JWT and returns tokens for fresh synthetic actors. EVAL_MAX_ACTORS and EVAL_MAX_RIDER_CAPACITY default to 1000 and 20.
+
+## Orders and payments
+
+Use a customer Bearer token and an Idempotency-Key header to create an order with POST /api/orders. GET /api/orders/:id returns authorized order details. The owning restaurant accepts a paid order and moves it to READY with POST /api/orders/:id/status. READY orders receive a dispatch scheduling timestamp for the future async worker.
+
+For POST /api/payments/webhook, set PAYMENT_WEBHOOK_SECRET in the environment. Use a private local value for development and the original evaluator value for assessment deployment. Send a signed payment.succeeded event with the stored INR total. The signature covers the original Unix timestamp text, a period and the exact UTF-8 body bytes. PAYMENT_SIGNATURE_TOLERANCE_SECONDS defaults to 300.
 
 ## Verification
 
@@ -33,3 +57,15 @@ docker compose ps
 ```
 
 With the app running, check `http://127.0.0.1:3000/health`, `http://127.0.0.1:3000/ready` and `http://127.0.0.1:3000/docs`. To start the production build after compiling, use `npm start`.
+
+For the PostgreSQL and Redis integration suite, use a separate PostgreSQL schema whose name starts with tomato_test_. From a default local setup, this PowerShell example applies the existing migration in that schema and runs the full test suite.
+
+```powershell
+$env:TEST_DATABASE_URL = 'postgresql://tomato:tomato_dev@127.0.0.1:15432/tomato?schema=tomato_test_m1'
+$env:DATABASE_URL = $env:TEST_DATABASE_URL
+npm run db:deploy
+Remove-Item Env:DATABASE_URL
+npm test
+```
+
+Set TEST_REDIS_URL if Redis differs from the local .env configuration. Integration tests use per-run Redis keys and remove their created actors by ID. Without TEST_DATABASE_URL, the suite runs HTTP foundation and middleware tests and skips the live database cases. The full suite includes concurrent order creation, status changes and payments.

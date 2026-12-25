@@ -1,0 +1,36 @@
+import type { PrismaClient } from '@prisma/client';
+import express, { Router } from 'express';
+import type Redis from 'ioredis';
+import type { Logger } from 'pino';
+import { authRoutes } from '../auth/routes';
+import { createTokens } from '../auth/tokens';
+import type { Config } from '../config';
+import { evaluatorRoutes } from '../eval/routes';
+import { createLocationStorage } from '../locations/storage';
+import { HttpError } from './errors';
+import { orderRoutes } from '../orders/routes';
+import { paymentRoutes } from '../payments/routes';
+
+export function apiRoutes(config: Config, database: PrismaClient, redis: Redis, logger: Logger, locationPrefix?: string) {
+  const router = Router();
+  const { issue, authenticate } = createTokens(config.JWT_SECRET, config.JWT_TTL_SECONDS);
+  const json = express.json({ limit: '100kb' });
+  router.use('/auth', json, authRoutes(database, issue));
+  router.use('/orders', orderRoutes(database, authenticate));
+  router.use('/payments', paymentRoutes(database, config.PAYMENT_WEBHOOK_SECRET, config.PAYMENT_SIGNATURE_TOLERANCE_SECONDS));
+  if (config.EVAL_ACTORS_ENABLED) {
+    router.use('/eval', json, evaluatorRoutes({
+      database,
+      locations: createLocationStorage(redis, locationPrefix),
+      issue,
+      maxActors: config.EVAL_MAX_ACTORS,
+      maxCapacity: config.EVAL_MAX_RIDER_CAPACITY,
+      logger,
+    }));
+  } else {
+    router.post('/eval/actors', () => {
+      throw new HttpError(404, 'NOT_FOUND', 'Resource not found');
+    });
+  }
+  return router;
+}
