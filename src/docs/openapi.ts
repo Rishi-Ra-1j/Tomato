@@ -117,7 +117,7 @@ export const openapi = {
         }),
         responses: {
           '201': jsonResponse('Order created', summary),
-          '200': jsonResponse('Existing order returned for an equivalent request', summary),
+          '200': jsonResponse('Current order summary returned for an equivalent retry', summary),
           '400': invalidInput, '401': unauthorized, '403': forbidden,
           '404': { description: 'Restaurant not found' },
           '409': { description: 'Idempotency key already used with a different request' },

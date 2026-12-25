@@ -42,7 +42,7 @@ Enable EVAL_ACTORS_ENABLED only in the evaluator environment. The enabled route 
 
 ## Orders and payments
 
-Use a customer Bearer token and an Idempotency-Key header to create an order with POST /api/orders. GET /api/orders/:id returns authorized order details. The owning restaurant accepts a paid order and moves it to READY with POST /api/orders/:id/status. READY orders receive a dispatch scheduling timestamp for the future async worker.
+Use a customer Bearer token and an Idempotency-Key header to create an order with POST /api/orders. An equivalent retry with the same customer and key returns HTTP 200 with the current order summary. GET /api/orders/:id returns authorized order details. The owning restaurant accepts a paid order and moves it to READY with POST /api/orders/:id/status. READY orders receive a dispatch scheduling timestamp for the future async worker.
 
 For POST /api/payments/webhook, set PAYMENT_WEBHOOK_SECRET in the environment. Use a private local value for development and the original evaluator value for assessment deployment. Send a signed payment.succeeded event with the stored INR total. The signature covers the original Unix timestamp text, a period and the exact UTF-8 body bytes. PAYMENT_SIGNATURE_TOLERANCE_SECONDS defaults to 300.
 
