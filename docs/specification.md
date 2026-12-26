@@ -31,10 +31,11 @@ Methods, mandatory route paths, evaluator field names, the idempotency header, w
 | `GET /api/orders/:id/track` | Owning customer. Named SSE events are snapshot, status, assignment and location. Heartbeats are SSE comments. All named events include the full tracking snapshot. Reconnect for current state. Terminal orders send their final state before closing. |
 | `POST /api/eval/actors` | Gated by env flag. Request `{"riders":n,"restaurants":n,"customers":n,"near":{"lat","lng"},"rider_capacity":2}`. Return `{"riders":[{"id","token","capacity"}],"restaurants":[{"id","token"}],"customers":[{"id","token"}]}`. Shapes use the brief's placeholders. Generate distinct actors each time and place restaurants and riders near the supplied point. |
 | `POST /api/payments/webhook` | Body `{"id","type":"payment.succeeded","data":{"order_id","amount"}}`. Header `X-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")>`. Configure the signing value from the original evaluator materials via the deployment environment. The public brief redacts the literal value. |
-| `POST /api/support/ask` | Proposed owning customer. Body `{"order_id":"uuid","question":"Where is my order?"}`. |
+| `POST /api/support/ask` | Owning CUSTOMER. Body `{"order_id":"uuid","question":"Where is my order?"}`. Returns `{order_id, answer, delay_reason, source, tools_used}`. |
+| `GET /api/admin/orders/:id/delay` | ADMIN. Returns `{order_id, delay_reason, evidence}` from the deterministic classifier. |
 | `/docs` | OpenAPI documentation. |
 | `POST /api/auth/login` | Public. Accepts email and password. Returns `{"token":"jwt","user":{"id":"uuid","role":"CUSTOMER"}}` with the authenticated role. Invalid credentials and passwordless actors share the same 401 response. |
-| Development seeds, health and ops classification | Seeded development accounts are available with the explicit development seed command. GET /health reports liveness and GET /ready reports dependency readiness. GET /api/admin/orders/:id/delay is ADMIN-only. Delay response schema is open. |
+| Development seeds, health and ops classification | Seeded development accounts are available with the explicit development seed command. GET /health reports liveness and GET /ready reports dependency readiness. Development seeds are opt-in. |
 
 Validate coordinates against supported geographic bounds, quantities as positive integers and prices as valid INR decimals. Document the Redis GEO latitude range. The approved error shape is `{"error":{"code":"...","message":"..."}}`. Use 400 for invalid input, 401 for invalid authentication or signature, 403 for forbidden operations, 404 for missing resources, and 409 for state conflicts. Creation uses 201 and a matching retry uses 200. OpenAPI should identify proposed schemas explicitly. If evaluator samples become available, verify the schemas against them and update the contract deliberately. Avoid accepting undocumented aliases or coercing arbitrary input to guess at evaluator expectations.
 
@@ -79,7 +80,7 @@ BullMQ uses separate producer and worker Redis connections. The worker runs with
 
 Check rider freshness immediately before the acceptance transaction and reject an offline rider attempting a new acceptance. A winning acceptance retry returns the existing assignment even after delivery and never changes capacity. Offline pending offers expire normally. The approved cross-store window permits location or freshness to change between the Redis check and PostgreSQL commit, including time spent waiting for locks. Compare expiration with PostgreSQL clock_timestamp() after locking. Reconciliation runs every five seconds by default. Each pass considers up to 100 due orders and 100 expired offers, with a cursor per backlog advancing across successive passes. A large backlog or unavailable Redis can take multiple intervals to recover.
 
-## Tracking and AI support
+## Tracking
 
 The owner authenticates with a Bearer header and receives text/event-stream after ownership is verified. The first named event is snapshot. Payloads contain order_id, status, payment_status, dispatch_status, rider_id, rider_location (lat, lng and last_seen_at), rider_online, eta_seconds, estimated_arrival_at, expected_arrival_at and updated_at. updated_at is the latest visible lifecycle or location observation time. An unassigned rider, a terminal order, or a Redis read failure gives null rider presence. A successful Redis read with no location or a stale location gives rider_online=false. Stale coordinates retain their original last_seen_at. Terminal snapshots omit rider location so later movements cannot leak through a completed order.
 
@@ -89,13 +90,28 @@ Compute rounded ETA seconds as Haversine distance (Earth radius 6371 km) times T
 
 Initialize expectedArrivalAt after assignment commits from the first fresh estimate. If the initial estimate is unavailable, a subsequent active-order ping or snapshot can initialize it. The write requires a still-matching rider, assignment timestamp and active phase, plus a null baseline. Concurrent writers cannot replace the winning baseline. The dynamic estimated_arrival_at remains independent of that stored timestamp.
 
-Provide Gemini with read-only backend tools for order status, tracking and delay classification. Check ownership inside each call and scope tool queries to the authorized order. Verify customer-visible order facts against tool data. On provider failure use a clearly labeled deterministic answer built from the same data. Expose classifications to authorized operations users.
+## Support and delay classification
 
-Use the following configurable thresholds. PAYMENT_PENDING begins at five minutes from placement while unpaid. RESTAURANT_DELAY begins 30 minutes after acceptance. RIDER_UNAVAILABLE begins 60 seconds after READY while unassigned. PICKUP_DELAY begins 10 minutes after assignment while awaiting pickup. DELIVERY_DELAY begins five minutes beyond the recorded expected arrival while in transit. RIDER_OFFLINE begins at 60 seconds since the last location ping. NO_DELAY means no detected delay. Capture a stable expected arrival baseline for lateness checks and preserve it as live ETA changes.
+Questions are trimmed, nonempty and at most 1000 characters. Reject extra fields. The API checks order ownership before contacting Gemini and repeats the check for each tool call. The authorized UUID is held server-side. The three functions take no arguments. The status tool returns state and lifecycle timestamps. The tracking tool uses live tracking evidence and sends rider availability, position rounded to three decimal places, ETA and expected arrival without a rider identifier. The delay tool returns the deterministic classification and evidence.
 
-Proposed precedence is to evaluate the active phase and prioritize RIDER_OFFLINE within assigned active phases. Missing information needed to determine the applicable classification yields explicit unknown. For example, an absent expected-arrival baseline during delivery is unknown unless a higher-priority condition is established.
+Gemini function-call turns retain complete SDK conversation content, including thought signatures and function-call IDs when present. Server code rejects unknown functions and nonempty or malformed arguments. The model receives structured tool responses and can request up to three rounds, with at most three tool calls in each round. Only a strict JSON object selecting status, tracking or delay is accepted, and the corresponding tool must have succeeded. The server uses the latest authorized evidence to render customer-facing facts and delay reason. The model chooses emphasis only. tools_used contains distinct successfully executed model-requested tools in first-use order, even when a later error causes fallback.
 
-**Open** Confirm delay-classification precedence, terminal-order classification, unknown representation and support response schema.
+The AI workflow has a configurable 15000 ms time limit that excludes initial ownership and evidence retrieval. The authenticated customer support endpoint has no dedicated rate limiter. Absence of a key, provider or quota errors, timeout, invalid output, insufficient evidence, and exhausted rounds use the deterministic fallback. The client abort signal limits the local wait; a remote request already received by the provider may continue. The admin route uses the same deterministic evidence and never invokes Gemini.
+
+The verified default model is gemini-3.5-flash-lite. Live verification observed upstream HTTP 503 UNAVAILABLE on both the original model and Flash-Lite. The support endpoint returned HTTP 200 with a server-rendered answer, source fallback, and an empty tools_used array when no tool executed. A later Flash-Lite run returned source ai with actual tool usage for all three questions. Upstream availability can vary.
+
+| Reason | Evidence and default threshold |
+| --- | --- |
+| PAYMENT_PENDING | PLACED with pending payment for more than DELAY_PAYMENT_PENDING_SECONDS (300) after creation |
+| RESTAURANT_DELAY | ACCEPTED for more than DELAY_RESTAURANT_SECONDS (1800) after restaurant acceptance |
+| RIDER_UNAVAILABLE | READY without a rider for more than DELAY_RIDER_UNAVAILABLE_SECONDS (60) after readyAt |
+| RIDER_OFFLINE | Active assigned order with a confirmed stale or missing rider position. The M3 freshness threshold applies, inclusive at RIDER_OFFLINE_THRESHOLD_SECONDS (60). |
+| PICKUP_DELAY | READY with an assigned rider for more than DELAY_PICKUP_SECONDS (600) after assignedAt |
+| DELIVERY_DELAY | PICKED_UP for more than DELAY_DELIVERY_SECONDS (300) beyond expectedArrivalAt |
+| NO_DELAY | Terminal order, or sufficient evidence and no threshold exceeded |
+| UNKNOWN | Evidence required to rule in or rule out a delay is unavailable |
+
+Terminal orders have no active delay. For active assigned orders, confirmed offline outranks pickup or delivery delay. An unavailable Redis read leaves rider_online unknown. A proven pickup or delivery delay still takes precedence over UNKNOWN; absent sufficient independent evidence, classification is UNKNOWN. Timed thresholds are strict and equality alone does not constitute delay. The administrative evidence reports the order status, payment status, assignment and rider presence, relevant timestamp field and value, elapsed and threshold seconds, and explanatory text.
 
 ## Acceptance criteria
 

@@ -16,10 +16,15 @@ import { orderRoutes } from '../orders/routes';
 import { paymentRoutes } from '../payments/routes';
 import { trackingRoutes } from '../tracking/routes';
 import type { TrackingRuntime } from '../tracking/runtime';
+import { createTrackingService } from '../tracking/service';
+import { createSupportEvidence } from '../support/evidence';
+import { createGeminiProvider, type SupportProvider } from '../support/gemini';
+import { supportRoutes } from '../support/routes';
 
 export function apiRoutes(
   config: Config, database: PrismaClient, redis: Redis, logger: Logger,
   locationPrefix?: string, scheduleDispatch?: ScheduleDispatch, tracking?: TrackingRuntime,
+  provider: SupportProvider | undefined = createGeminiProvider(config),
 ) {
   const router = Router();
   const { issue, authenticate } = createTokens(config.JWT_SECRET, config.JWT_TTL_SECONDS);
@@ -33,6 +38,8 @@ export function apiRoutes(
   router.use('/auth', json, authRoutes(database, issue));
   if (tracking) router.use('/orders', trackingRoutes(tracking, authenticate));
   router.use('/orders', orderRoutes(database, authenticate, logger, scheduleDispatch, tracking?.notifications));
+  const trackingService = tracking?.service ?? createTrackingService(database, locations, config);
+  router.use(supportRoutes(authenticate, createSupportEvidence(database, trackingService, config), config, provider));
   router.use('/payments', paymentRoutes(
     database, config.PAYMENT_WEBHOOK_SECRET, config.PAYMENT_SIGNATURE_TOLERANCE_SECONDS, tracking?.notifications,
   ));

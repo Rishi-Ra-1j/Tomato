@@ -82,7 +82,13 @@ The order index on (status, assignedRiderId, nextDispatchAt) supports the READY 
 
 Evaluator provisioning commits distinct actors and initializes fresh Redis rider locations before returning tokens. Redis failure returns 503 before any tokens are returned. Compensation targets only newly generated user IDs and Redis members. A process crash, ambiguous acknowledgement or compensation failure can leave orphan records. A retry creates distinct actors.
 
-SSE uses snapshot, status, assignment and location events, with comment heartbeats. ETA is in seconds. Send final terminal status before closing the stream. The expected-arrival baseline stays stable for lateness classification. See the specification for thresholds and open precedence details.
+SSE uses snapshot, status, assignment and location events, with comment heartbeats. ETA is in seconds. Send final terminal status before closing the stream. The expected-arrival baseline stays stable for lateness classification. See the specification for thresholds and precedence.
+
+## Customer support
+
+Both support entry points use the same PostgreSQL lifecycle and tracking evidence. The admin route returns the deterministic classifier output directly. The customer route checks ownership before calling Gemini, and its server-bound tool executor repeats that check on each read. Requests expose only three argument-free tools, with no generic execution or write interface. The tracking service can still initialize the existing expected-arrival baseline as on an SSE read.
+
+The Node SDK adapter is optional and injected in tests. Full model turns are preserved in history, and function results use the corresponding call IDs when provided. A single application deadline bounds all AI rounds. User text and model output are untrusted. The model can select an answer focus after using a matching tool. Backend code renders factual claims, distinguishes unavailable information, and retains control of the delay classification. Failed, absent or invalid provider responses use the same evidence with a deterministic focus.
 
 ## Trade-offs and two-day priorities
 

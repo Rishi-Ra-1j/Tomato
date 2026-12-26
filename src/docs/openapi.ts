@@ -1,3 +1,5 @@
+import { delayReasons } from '../support/delay';
+
 const id = { type: 'string', format: 'uuid' };
 const token = { type: 'string' };
 const role = { type: 'string', enum: ['CUSTOMER', 'RESTAURANT', 'RIDER', 'ADMIN'] };
@@ -60,6 +62,19 @@ const orderId = { name: 'id', in: 'path', required: true, schema: id };
 const unauthorized = { description: 'Authentication failed' };
 const forbidden = { description: 'Operation forbidden' };
 const missingOrder = { description: 'Order not found' };
+
+const delayReason = { type: 'string', enum: delayReasons };
+const delayEvidenceProperties = {
+  status: orderStatus,
+  payment_status: { type: 'string', enum: ['PENDING', 'PAID'] },
+  assigned: { type: 'boolean' },
+  rider_online: { type: 'boolean', nullable: true },
+  timestamp_field: { type: 'string', nullable: true },
+  timestamp,
+  elapsed_seconds: { type: 'number', nullable: true },
+  threshold_seconds: { type: 'integer', nullable: true },
+  explanation: { type: 'string' },
+};
 
 export const openapi = {
   openapi: '3.0.3',
@@ -160,6 +175,49 @@ export const openapi = {
           '400': invalidInput, '401': unauthorized, '403': forbidden,
           '404': { description: 'Rider profile not found' },
           '503': { description: 'Rider location storage unavailable' },
+        },
+      },
+    },
+    '/api/support/ask': {
+      post: {
+        summary: 'Ask for support about an order as its owning customer',
+        security: bearer,
+        requestBody: jsonBody({
+          type: 'object', additionalProperties: false, required: ['order_id', 'question'],
+          properties: { order_id: id, question: { type: 'string', minLength: 1, maxLength: 1000 } },
+        }),
+        responses: {
+          '200': jsonResponse('Authoritative answer with AI-assisted focus or deterministic fallback', {
+            type: 'object', required: ['order_id', 'answer', 'delay_reason', 'source', 'tools_used'],
+            properties: {
+              order_id: id, answer: { type: 'string' }, delay_reason: delayReason,
+              source: { type: 'string', enum: ['ai', 'fallback'] },
+              tools_used: {
+                type: 'array', uniqueItems: true,
+                items: { type: 'string', enum: ['get_order_status', 'get_order_tracking', 'get_delay_reason'] },
+              },
+            },
+          }),
+          '400': invalidInput, '401': unauthorized, '403': forbidden, '404': missingOrder,
+        },
+      },
+    },
+    '/api/admin/orders/{id}/delay': {
+      get: {
+        summary: 'Read deterministic delay classification and evidence as an admin',
+        security: bearer, parameters: [orderId],
+        responses: {
+          '200': jsonResponse('Current delay classification from authoritative evidence', {
+            type: 'object', required: ['order_id', 'delay_reason', 'evidence'],
+            properties: {
+              order_id: id,
+              delay_reason: delayReason,
+              evidence: {
+                type: 'object', required: Object.keys(delayEvidenceProperties), properties: delayEvidenceProperties,
+              },
+            },
+          }),
+          '400': invalidInput, '401': unauthorized, '403': forbidden, '404': missingOrder,
         },
       },
     },

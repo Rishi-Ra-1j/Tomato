@@ -4,7 +4,7 @@ Tomato Live is a backend hiring assessment for order dispatch and live rider tra
 
 ## Current status
 
-The project foundation provides environment validation, database and Redis clients, the initial database migration, structured logging, health and readiness endpoints, and Swagger UI. M1 adds JWT authentication, login, reusable role checks, evaluator actor provisioning and development seed accounts. M2 adds order creation, retrieval and status transitions. M6 adds signed payment webhooks. M3 adds rider location ingestion and internal online proximity search. M4 adds BullMQ dispatch, rider offers, acceptance and recovery. M5 adds authenticated SSE tracking and approximate ETAs. AI support is pending.
+The project foundation provides environment validation, database and Redis clients, the initial database migration, structured logging, health and readiness endpoints, and Swagger UI. M1 adds JWT authentication, login, reusable role checks, evaluator actor provisioning and development seed accounts. M2 adds order creation, retrieval and status transitions. M6 adds signed payment webhooks. M3 adds rider location ingestion and internal online proximity search. M4 adds BullMQ dispatch, rider offers, acceptance and recovery. M5 adds authenticated SSE tracking and approximate ETAs. M7 adds grounded customer support and deterministic operational delay classification.
 
 The [public assessment brief](docs/problem-statement.md) redacts the evaluator webhook signing value. Use the original evaluator materials to configure it through the deployment environment when payment support is implemented. The [specification](docs/specification.md) and [architecture](ARCHITECTURE.md) describe the planned behavior.
 
@@ -84,6 +84,28 @@ Subsequent events are status, assignment and location. A delivered or cancelled 
 ETA uses Haversine distance in kilometers multiplied by TRACKING_ROAD_MULTIPLIER (1.3 by default), divided by TRACKING_AVERAGE_SPEED_KMH (20 by default), then converted to rounded seconds. Before pickup the legs are rider to restaurant and restaurant to destination. After pickup the calculation uses the rider-to-destination distance. It approximates distance without road routing, traffic, or restaurant wait time. The first usable assignment-time estimate, or a later fresh observation during an active order, initializes expected_arrival_at once. Live estimates continue to change independently.
 
 TRACKING_HEARTBEAT_MS defaults to 15000 and TRACKING_REFRESH_MS to 5000. The refresh timer rotates through up to 25 open orders per tick. A larger set of active streams can take multiple ticks to cover.
+
+## Customer support and operational delays
+
+Send POST /api/support/ask with the owning customer's Bearer token and JSON containing order_id and question. Questions are trimmed, limited to 1,000 characters and sent to Gemini only when it is configured. Keep sensitive information out of the question. Both AI-assisted and fallback responses contain order_id, answer, delay_reason, source and tools_used. Source is ai when a validated model-selected focus follows relevant tool use, or fallback when the server answers without a usable model result. tools_used lists successfully executed tools in first-use order.
+
+Admins can call GET /api/admin/orders/:id/delay. The response contains order_id, delay_reason and evidence with lifecycle phase, payment state, rider assignment and availability, applicable timestamp, elapsed seconds, threshold and an explanation. Classification is deterministic and uses the stable expected arrival baseline for delivery lateness. See the [specification](docs/specification.md#support-and-delay-classification) for threshold defaults and precedence.
+
+The optional Gemini integration uses the official Node SDK and defaults to GEMINI_MODEL=gemini-3.5-flash-lite, AI_REQUEST_TIMEOUT_MS=15000 and AI_MAX_TOOL_ROUNDS=3. Configure GEMINI_API_KEY privately only if you have allowed account access and quota. Model availability and pricing depend on the account. Requests without a key, or those that encounter quota, availability, timeouts or invalid model output, still receive an authoritative answer. [Gemini model documentation](https://aistudio.google.com/docs/models/gemini-3.5-flash-lite)
+
+The three argument-free tools are get_order_status, get_order_tracking and get_delay_reason. Each rechecks ownership of the server-bound order. Model output selects the emphasis of the answer. The server renders all operational facts and delay reasons. Raw Gemini text never enters the response. The AI timeout starts after initial ownership and evidence retrieval. The customer-facing support endpoint requires authentication and currently has no dedicated rate limiter.
+
+The verified default model is gemini-3.5-flash-lite. Live verification observed upstream HTTP 503 UNAVAILABLE on both the original model and Flash-Lite. The support endpoint returned HTTP 200 with a server-rendered answer, source fallback, and an empty tools_used array when no tool executed. A later Flash-Lite run returned source ai with actual tool usage for all three questions. Upstream availability can vary.
+
+### Optional live Gemini smoke check
+
+With the API running, a privately configured key and model with permitted quota, and the owning customer token and order ID in your shell, run the following. This makes a real provider call when the key is configured and may count against quota. A response with source ai and populated tools_used confirms the function-calling path. A fallback response does not confirm the provider path.
+
+```powershell
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:3000/api/support/ask -ContentType application/json -Headers @{Authorization = "Bearer $env:CUSTOMER_TOKEN"} -Body (@{order_id = $env:ORDER_ID; question = "Where is my order?"} | ConvertTo-Json -Compress)
+```
+
+Automated tests use a fake provider and make no live Gemini requests.
 
 ## Verification
 

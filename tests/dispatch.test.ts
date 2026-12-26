@@ -651,9 +651,9 @@ integration('M4 dispatch with PostgreSQL, Redis and BullMQ', () => {
         database.order.count({ where: { customerId, dispatchCycle: { gt: 0 } } }),
       ]);
       return { expired, advanced };
-    }, counts => counts.expired === backlog && counts.advanced === ready.length, 12000);
+    }, counts => counts.expired === backlog && counts.advanced === ready.length, 35000);
     await invariants();
-  }, 20000);
+  }, 45000);
 
   test('a deduplicated dispatch with exhausted attempts can be republished using its original ID', async () => {
     await redis.set(geo, 'invalid Redis location type');

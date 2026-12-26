@@ -24,6 +24,15 @@ const environmentSchema = z.object({
   TRACKING_REFRESH_MS: z.coerce.number().int().positive().max(2147483647).default(5000),
   TRACKING_ROAD_MULTIPLIER: z.coerce.number().finite().positive().max(100).default(1.3),
   TRACKING_AVERAGE_SPEED_KMH: z.coerce.number().finite().min(0.1).max(200).default(20),
+  GEMINI_API_KEY: z.string().trim().optional().transform(value => value || undefined),
+  GEMINI_MODEL: z.string().trim().min(1).default('gemini-3.5-flash-lite'),
+  AI_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().max(60000).default(15000),
+  AI_MAX_TOOL_ROUNDS: z.coerce.number().int().min(1).max(3).default(3),
+  DELAY_PAYMENT_PENDING_SECONDS: z.coerce.number().int().positive().max(86400).default(300),
+  DELAY_RESTAURANT_SECONDS: z.coerce.number().int().positive().max(86400).default(1800),
+  DELAY_RIDER_UNAVAILABLE_SECONDS: z.coerce.number().int().positive().max(86400).default(60),
+  DELAY_PICKUP_SECONDS: z.coerce.number().int().positive().max(86400).default(600),
+  DELAY_DELIVERY_SECONDS: z.coerce.number().int().positive().max(86400).default(300),
 });
 
 export function loadConfig(environment: NodeJS.ProcessEnv) {

@@ -52,3 +52,27 @@ Final verification applied the existing migration in the isolated M5 test schema
 ### M5 pre-commit integration verification
 
 Codex verified that production and integration tests use the same API router, including the tracking hooks on offer acceptance and order transitions. Successful payment webhooks now publish a tracking invalidation after the payment transaction commits. Codex added regression coverage for commit visibility, replay suppression, publication and lookup failure isolation, freshness flags, terminal registry cleanup and refresh coverage beyond 25 active orders. The documentation now records the indexed active-order lookup on accepted pings. No M7 work or migration was added.
+
+## M7 support and delays
+
+The project owner authorized M7 and specified the customer and admin contracts. Codex used the official Gemini model and SDK documentation, implemented the classifier and read-only tool dispatcher, and made Gemini select an answer focus while backend code renders operational facts. Codex added real PostgreSQL and Redis tests with an injected fake provider, including round metadata, authorization, strict thresholds and failure cases. The installed Node SDK was pinned to @google/genai 3.12.0. No Gemini key was configured locally and no live Gemini request was made. No migration or deployment was added.
+
+Final M7 verification passed 124 tests across nine suites with open-handle detection and isolated PostgreSQL and Redis data. Typecheck, production build and Git whitespace checks passed. The SDK loaded on Node.js 22.18.0 without making a network request.
+
+### M7 pre-commit verification
+
+Codex checked for a configured Gemini key without printing its value. No nonblank key was present, so account-specific model availability and live Gemini calls could not be verified. Codex added explicit ISO timestamp serialization at the tool boundary, tested all three endpoint questions in no-key fallback mode, and checked late tool calls after timeout.
+
+The first integration run could not reach local PostgreSQL and Redis until Docker Desktop was restarted. A later run exposed a test-only dispatch backlog deadline under slower local execution. Codex increased that fixture wait while preserving the 206-item backlog and its assertions.
+
+### M7 live Gemini verification
+
+With the owner's configured key, Codex verified that the key loads from the ignored local environment file and that Gemini's model listing includes the configured 3.8 Flash model. The live HTTP harness used the normal API router and SDK provider with real PostgreSQL and Redis. It used an ephemeral signing secret because the local JWT_SECRET failed configuration validation. The harness created synthetic fixtures and removed them afterwards.
+
+The original model produced one application timeout and two upstream HTTP 503 UNAVAILABLE responses before any tool ran. Gemini 3.5 Flash-Lite also returned one HTTP 503 on its first pass. On the controlled rerun all three POST /api/support/ask requests returned HTTP 200 with source ai and nonempty tools_used. The location question invoked get_order_tracking. The delay question invoked get_delay_reason. The arrival question invoked get_order_tracking, get_order_status and get_delay_reason. PostgreSQL confirmed a paid, ready and unassigned order with no expected arrival, and the admin response confirmed RIDER_UNAVAILABLE at 90 seconds against a 60-second threshold. All answers agreed with that evidence.
+
+Codex selected gemini-3.5-flash-lite in the ignored local .env. No application code changed, so the automated suite was not rerun. Git confirmed .env is ignored and untracked. No billing changes, simulator runs, commits or pushes were made.
+
+### M7 final local startup check
+
+Codex updated the default to gemini-3.5-flash-lite based on the successful live verification and documented the observed upstream 503 fallback. The first startup attempt found an empty JWT_SECRET. After the owner saved the local value and the Docker services were restored, the built API started using .env without overrides and returned HTTP 200 from both health and readiness. No Gemini requests were repeated.
