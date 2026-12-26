@@ -17,13 +17,14 @@ import type { TrackingNotifications } from '../tracking/runtime';
 
 const uuid = z.string().uuid().transform(value => value.toLowerCase());
 const idempotencyKey = z.string().min(1).max(128).regex(/^[!-+\x2d-~]+$/);
+const maxOrderItems = 50;
 const createSchema = z.object({
   restaurant_id: uuid,
   items: z.array(z.object({
     name: z.string().trim().min(1).max(120).regex(/^[^\x00-\x1f\x7f]+$/),
     quantity: z.number().int().min(1).max(1000),
     price: money,
-  }).strict()).min(1).max(50),
+  }).strict()).min(1).max(maxOrderItems),
   delivery_location: coordinatesSchema,
 }).strict();
 const statusSchema = z.object({ status: z.nativeEnum(OrderStatus) }).strict();
@@ -57,7 +58,13 @@ export function orderRoutes(
   router.post('/', requireRole(Role.CUSTOMER), rawJson, async (request, response) => {
     const customerId = request.actor!.id;
     const key = validate(idempotencyKey, request.get('Idempotency-Key'));
-    const payload = validate(createSchema, readMoneyPayload((request as RawBodyRequest).rawBody, 'price'));
+    const input = readMoneyPayload((request as RawBodyRequest).rawBody, 'price');
+    // Zod 3 visits every array item even when the array exceeds .max().
+    if (input && typeof input === 'object' && 'items' in input &&
+        Array.isArray(input.items) && input.items.length > maxOrderItems) {
+      throw new HttpError(400, 'INVALID_INPUT', 'Request validation failed');
+    }
+    const payload = validate(createSchema, input);
     const total = payload.items.reduce(
       (sum, item) => sum.plus(new Prisma.Decimal(item.price).times(item.quantity)),
       new Prisma.Decimal(0),

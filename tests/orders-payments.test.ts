@@ -4,6 +4,7 @@ import { PrismaClient, Role, type Order } from '@prisma/client';
 import Redis from 'ioredis';
 import pino from 'pino';
 import request from 'supertest';
+import { ZodArray } from 'zod';
 import { createApp } from '../src/app';
 import { createTokens } from '../src/auth/tokens';
 import { loadConfig } from '../src/config';
@@ -130,6 +131,41 @@ integration('orders and payments with PostgreSQL', () => {
     expect(row.deliveryLng).toBe(createPayload.delivery_location.lng);
   });
 
+  test('rejects oversized items before invoking the Zod array parser', async () => {
+    const parseArray = jest.spyOn(ZodArray.prototype, '_parse');
+    try {
+      for (const item of [createPayload.items[0], null]) {
+        await create(randomUUID(), { ...createPayload, items: Array(51).fill(item) }).expect(400, {
+          error: { code: 'INVALID_INPUT', message: 'Request validation failed' },
+        });
+      }
+      expect(parseArray).not.toHaveBeenCalled();
+    } finally {
+      parseArray.mockRestore();
+    }
+  });
+
+  test('preserves errors for malformed JSON, items and monetary values', async () => {
+    await create(randomUUID(), '{"items":[').expect(400, {
+      error: { code: 'INVALID_BODY', message: 'Invalid JSON request body' },
+    });
+    await create(randomUUID(), { ...createPayload, items: { length: 51 } }).expect(400, {
+      error: { code: 'INVALID_INPUT', message: 'Request validation failed' },
+    });
+    await create(randomUUID(), {
+      ...createPayload, items: Array(51).fill({ ...createPayload.items[0], price: 0.123 }),
+    }).expect(400, {
+      error: { code: 'INVALID_AMOUNT', message: 'Invalid monetary value' },
+    });
+  });
+
+  test('accepts and persists exactly 50 valid items', async () => {
+    const items = Array(50).fill(createPayload.items[0]);
+    const { body } = await create(randomUUID(), { ...createPayload, items }).expect(201);
+    expect(body.total).toBe(15);
+    expect((await stored(body.id)).items).toEqual(items);
+  });
+
   test('requires a key, a valid key format and a CUSTOMER token', async () => {
     await request(app).post('/api/orders').set('Authorization', authorization('customer')).send(createPayload).expect(400);
     await create('key,duplicate').expect(400);
@@ -140,7 +176,6 @@ integration('orders and payments with PostgreSQL', () => {
 
   test.each([
     ['empty items', { items: [] }],
-    ['too many items', { items: Array(51).fill(createPayload.items[0]) }],
     ['noninteger quantity', { items: [{ name: 'Pizza', quantity: 1.1, price: 10 }] }],
     ['overlarge quantity', { items: [{ name: 'Pizza', quantity: 1001, price: 10 }] }],
     ['overlong name', { items: [{ name: 'x'.repeat(121), quantity: 1, price: 10 }] }],
