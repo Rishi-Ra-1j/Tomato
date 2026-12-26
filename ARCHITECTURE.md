@@ -2,7 +2,7 @@
 
 [Specification](docs/specification.md) · [Assessment brief](docs/problem-statement.md)
 
-The brief requires queue-driven dispatch and live tracking. The proposed implementation is a modular monolith on Node.js 22, TypeScript and Express. PostgreSQL through Prisma owns durable state. Redis supports GEO, freshness, BullMQ and Pub/Sub. Docker Compose runs PostgreSQL and Redis locally. The API and worker can share a deployable with distinct module boundaries. Jest and Supertest cover behavior through the API and worker entry points, with real PostgreSQL and Redis for concurrency checks.
+The brief requires queue-driven dispatch and live tracking. The implementation is a modular monolith on Node.js 22, TypeScript and Express. PostgreSQL through Prisma owns durable state. Redis supports GEO, freshness, BullMQ and Pub/Sub. Docker Compose runs PostgreSQL and Redis locally. The API and worker can share a deployable with distinct module boundaries. Jest and Supertest cover behavior through the API and worker entry points, with real PostgreSQL and Redis for concurrency checks.
 
 ```mermaid
 flowchart LR
@@ -11,6 +11,7 @@ flowchart LR
     API --> Orders["Orders and payments"]
     API --> Locations["Rider location ingestion"]
     API --> Tracking["SSE gateway"]
+    API --> Offers["Offer acceptance"]
     API --> Support["Support and delay classification"]
     Orders --> PG[("PostgreSQL")]
     Orders -->|"After commit"| Queue["BullMQ on Redis"]
@@ -21,7 +22,8 @@ flowchart LR
     Recovery["Periodic reconciliation"] --> PG
     Recovery --> Queue
     Orders --> PubSub["Redis Pub/Sub"]
-    Worker --> PubSub
+    Offers --> PG
+    Offers -->|"After commit"| PubSub
     Locations --> PubSub
     PubSub --> Tracking
     PG --> Tracking
@@ -32,7 +34,7 @@ flowchart LR
     Support --> GEO
 ```
 
-## Proposed data model
+## Database model
 
 | Model | Fields and constraints |
 | --- | --- |
@@ -78,7 +80,7 @@ The order index on (status, assignedRiderId, nextDispatchAt) supports the READY 
 - One dedicated Redis connection subscribes to the order-channel pattern. Publish order-specific invalidations after committed payment, status or assignment changes and accepted location writes. In addition to the rider profile lookup, each accepted ping queries active assigned orders via the rider-and-status index to determine which streams to refresh. Ignored older pings skip that lookup. Redis notifications carry no state and can be lost. A process-local registry registers each authorized SSE connection before its first read. Each order serializes reads and coalesces invalidations that arrive while a snapshot is being built.
 - The refresh timer rotates up to 25 orders per tick and a separate timer writes heartbeat comments. Slow connections are closed on backpressure. Terminal snapshots are sent before closure. At shutdown, tracking closes SSE streams and timers before the HTTP drain and unsubscribes and disconnects its dedicated Redis connection.
 - The tracking service reads PostgreSQL order state and Redis coordinates outside transaction locks. It conditionally writes expectedArrivalAt only when the expected rider, assignment timestamp and active phase still match and the baseline is null. Failed initial estimates can be filled by a later fresh ping or snapshot. Pub/Sub and baseline failures leave committed business writes in place.
-- Emit structured logs for dispatch attempts, lock or invariant failures, recovery, webhook outcomes and provider failures. Keep secrets, credentials and raw customer data out of logs. Health should make dependency failures diagnosable. Define startup and shutdown behavior so work interrupted by a restart stays recoverable.
+- Structured logs cover queue and dependency errors. The AI workflow returns fallback without logging the reason, which limits production diagnosis. Health and readiness separate process liveness from dependency checks.
 
 Evaluator provisioning commits distinct actors and initializes fresh Redis rider locations before returning tokens. Redis failure returns 503 before any tokens are returned. Compensation targets only newly generated user IDs and Redis members. A process crash, ambiguous acknowledgement or compensation failure can leave orphan records. A retry creates distinct actors.
 
@@ -90,11 +92,11 @@ Both support entry points use the same PostgreSQL lifecycle and tracking evidenc
 
 The Node SDK adapter is optional and injected in tests. Full model turns are preserved in history, and function results use the corresponding call IDs when provided. A single application deadline bounds all AI rounds. User text and model output are untrusted. The model can select an answer focus after using a matching tool. Backend code renders factual claims, distinguishes unavailable information, and retains control of the delay classification. Failed, absent or invalid provider responses use the same evidence with a deterministic focus.
 
-## Trade-offs and two-day priorities
+## Scaling and trade-offs
 
 PostgreSQL holds the capacity and assignment invariants. Redis supplies candidate discovery at an observed point in time. Exact cross-store freshness at commit would add coordination. Reservation and new acceptance use freshness observed before opening their PostgreSQL transaction. A rider can move, stop pinging, or cross the offline threshold before the transaction acquires its locks or commits. Expiration and capacity checks still use the locked PostgreSQL state. Under concurrent workers, closest eligible means closest in the candidate snapshot that survives the reservation checks.
 
 Periodic recovery reduces the need for a transactional outbox in this assessment scope. A failed post-commit enqueue can delay dispatch until the next scan. Tune and test that recovery interval against the requirement to dispatch within seconds. Pub/Sub and reconnect snapshots meet the proposed tracking model with limited infrastructure. Missed messages can leave a stream stale until another event or a bounded periodic refresh reaches that order. Larger active sets can span multiple refresh ticks.
 
-Prioritize order and payment contracts, location ingestion and race-safe dispatch first. Follow with tracking, authorized support, evaluator configuration and deployment verification. Keep reconciliation focused on pending expiry and due READY orders. The G2 simulator provisions synthetic actors through the evaluator API and drives full order lifecycles over HTTP. It shares one HTTP concurrency limit across order intake, offer polling, location writes and delivery. Rider mutations are sequenced per rider so HTTP-observed capacity counts have a defined order. The optional PostgreSQL audit uses a read-only repeatable-read transaction scoped to the run?s orders and riders. It checks final invariants independently of HTTP observations.
+The G2 simulator provisions synthetic actors through the evaluator API and drives full order lifecycles over HTTP. It shares one HTTP concurrency limit across order intake, offer polling, location writes and delivery. Rider mutations are sequenced per rider so HTTP-observed capacity counts have a defined order. The optional PostgreSQL audit uses a read-only repeatable-read transaction scoped to the run's orders and riders. It checks final invariants independently of HTTP observations.
 

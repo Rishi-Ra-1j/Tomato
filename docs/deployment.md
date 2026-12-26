@@ -1,6 +1,6 @@
 # Render Free deployment review
 
-Use this setup for the assessment and short demos. Render Free can suspend the API and dispatch worker together. A public HTTPS address and live managed dependencies can be verified after an approved deployment. [Render Free limits](https://render.com/docs/free)
+Use this setup for the assessment and short demos. Render Free can suspend the API and dispatch worker together. The service is deployed at [Tomato Live](https://tomato-live-api-louq.onrender.com). The owner deployed commit c129967 and confirmed the Neon migration. Prior HTTPS checks returned HTTP 200 for /health, /ready, /docs/ and /docs/openapi.json. [Render Free limits](https://render.com/docs/free)
 
 ## Render service
 
@@ -77,15 +77,15 @@ On SIGTERM, tracking closes open SSE streams and timers, HTTP drains, and BullMQ
 
 ## Post-deployment checks
 
-After an approved deploy, run against its assigned HTTPS hostname. These commands do not invoke Gemini or create actors.
+For a future authorized recheck, use the public HTTPS hostname. These commands do not invoke Gemini or create actors.
 
 ```sh
-BASE_URL=https://<tomato-service>.onrender.com
+BASE_URL=https://tomato-live-api-louq.onrender.com
 curl -fsS "$BASE_URL/health"
 curl -fsS "$BASE_URL/ready"
 curl -fsSL "$BASE_URL/docs/"
 curl -fsS "$BASE_URL/docs/openapi.json"
 ```
 
-Expect HTTP 200 and JSON from health and readiness, HTML from Swagger UI, and JSON from the OpenAPI endpoint. Verify an authenticated SSE connection and reconnect during an approved smoke run. Public HTTPS, managed Neon connectivity, and the actual shared Valkey headroom remain deployment-time checks.
+Production verification completed one signed, paid order through delivery. Dispatch took 736 ms from READY to assignment. SSE delivered assignment, location, ETA and terminal events. One targeted support request returned source="ai" using get_order_status in 1.211 seconds, and fallback worked on another request. No production load test was run. Shared Valkey capacity remains an operational limit.
 

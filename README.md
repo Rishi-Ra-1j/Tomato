@@ -1,12 +1,14 @@
 # Tomato Live
 
-Tomato Live is a backend hiring assessment for order dispatch and live rider tracking. The planned backend uses Node.js, TypeScript, Express, PostgreSQL, Prisma and Redis.
+Tomato Live is an order dispatch and live rider tracking API built with Node.js 22, TypeScript and Express. PostgreSQL stores orders, payments, offers and capacity. BullMQ runs dispatch and expiration asynchronously. Redis GEO tracks rider freshness, and Redis Pub/Sub triggers authenticated SSE updates.
 
-## Current status
+[Live API](https://tomato-live-api-louq.onrender.com) | [Swagger UI](https://tomato-live-api-louq.onrender.com/docs/) | [OpenAPI JSON](https://tomato-live-api-louq.onrender.com/docs/openapi.json) | [Architecture](ARCHITECTURE.md)
 
-The project foundation provides environment validation, database and Redis clients, the initial database migration, structured logging, health and readiness endpoints, and Swagger UI. M1 adds JWT authentication, login, reusable role checks, evaluator actor provisioning and development seed accounts. M2 adds order creation, retrieval and status transitions. M6 adds signed payment webhooks. M3 adds rider location ingestion and internal online proximity search. M4 adds BullMQ dispatch, rider offers, acceptance and recovery. M5 adds authenticated SSE tracking and approximate ETAs. M7 adds grounded customer support and deterministic operational delay classification.
+## Feature completion
 
-The [public assessment brief](docs/problem-statement.md) redacts the evaluator webhook signing value. Use the original evaluator materials to configure it through the deployment environment when payment support is implemented. The [specification](docs/specification.md) and [architecture](ARCHITECTURE.md) describe the planned behavior.
+All mandatory features are implemented and verified. Dispatch race tests and the simulator are included. The project foundation provides environment validation, database and Redis clients, the initial database migration, structured logging, health and readiness endpoints, and Swagger UI. M1 adds JWT authentication, login, reusable role checks, evaluator actor provisioning and development seed accounts. M2 adds order creation, retrieval and status transitions. M6 adds signed payment webhooks. M3 adds rider location ingestion and internal online proximity search. M4 adds BullMQ dispatch, rider offers, acceptance and recovery. M5 adds authenticated SSE tracking and approximate ETAs. M7 adds grounded customer support and deterministic operational delay classification.
+
+The [public assessment brief](docs/problem-statement.md) redacts the evaluator webhook signing value. Use the original evaluator materials to configure it through the deployment environment for assessment use. The [specification](docs/specification.md) describes the endpoint contracts. Bonus features are outside the submitted scope.
 
 ## Local setup
 
@@ -38,13 +40,75 @@ $login = Invoke-RestMethod http://127.0.0.1:3000/api/auth/login -Method Post -Co
 
 Use the returned token in an Authorization header as Bearer followed by the token. The default lifetime is 24 hours and JWT_TTL_SECONDS configures it.
 
-Enable EVAL_ACTORS_ENABLED only in the evaluator environment. The enabled route deliberately accepts requests without a JWT and returns tokens for fresh synthetic actors. EVAL_MAX_ACTORS and EVAL_MAX_RIDER_CAPACITY default to 1000 and 20.
+Enable EVAL_ACTORS_ENABLED during evaluation or in an isolated local simulation. The enabled route deliberately accepts requests without a JWT and returns tokens for fresh synthetic actors. EVAL_MAX_ACTORS and EVAL_MAX_RIDER_CAPACITY default to 1000 and 20.
 
 ## Orders and payments
 
 Use a customer Bearer token and an Idempotency-Key header to create an order with POST /api/orders. An equivalent retry with the same customer and key returns HTTP 200 with the current order summary. GET /api/orders/:id returns authorized order details. The owning restaurant accepts a paid order and moves it to READY with POST /api/orders/:id/status. The READY transition commits a scheduling timestamp, then signals the BullMQ worker.
 
 For POST /api/payments/webhook, set PAYMENT_WEBHOOK_SECRET in the environment. Use a private local value for development and the original evaluator value for assessment deployment. Send a signed payment.succeeded event with the stored INR total. The signature covers the original Unix timestamp text, a period and the exact UTF-8 body bytes. PAYMENT_SIGNATURE_TOLERANCE_SECONDS defaults to 300.
+
+### Local lifecycle example
+
+Run the API locally with `EVAL_ACTORS_ENABLED=true` and a private `PAYMENT_WEBHOOK_SECRET` in the ignored `.env`. Run the following from the repository root in PowerShell. It keeps tokens and signatures in memory.
+
+```powershell
+@'
+const { createHmac, randomUUID } = require('node:crypto');
+const base = 'http://127.0.0.1:3000';
+const near = { lat: 25.5941, lng: 85.1376 };
+async function post(path, data, token, headers = {}) {
+  const response = await fetch(base + path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers,
+      ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+    body: typeof data === 'string' ? data : JSON.stringify(data),
+  });
+  if (!response.ok) throw Error(path + ' returned ' + response.status);
+  return response.json();
+}
+async function main() {
+  const secret = process.env.PAYMENT_WEBHOOK_SECRET;
+  if (!secret?.trim()) throw Error('Set PAYMENT_WEBHOOK_SECRET privately');
+  const actors = await post('/api/eval/actors',
+    { riders: 1, restaurants: 1, customers: 1, near, rider_capacity: 2 });
+  const [customer] = actors.customers;
+  const [restaurant] = actors.restaurants;
+  const [rider] = actors.riders;
+  const request = { restaurant_id: restaurant.id, delivery_location: near,
+    items: [{ name: 'Example meal', quantity: 1, price: 125.50 }] };
+  const headers = { 'Idempotency-Key': randomUUID() };
+  const order = await post('/api/orders', request, customer.token, headers);
+  const retry = await post('/api/orders', request, customer.token, headers);
+  if (retry.id !== order.id) throw Error('Unexpected idempotency response');
+  const body = JSON.stringify({ id: randomUUID(), type: 'payment.succeeded',
+    data: { order_id: order.id, amount: order.total } });
+  const t = String(Math.floor(Date.now() / 1000));
+  const mac = createHmac('sha256', secret).update(t + '.').update(body).digest('hex');
+  await post('/api/payments/webhook', body, undefined, { 'X-Signature': 't=' + t + ',v1=' + mac });
+  const statusPath = '/api/orders/' + order.id + '/status';
+  await post(statusPath, { status: 'ACCEPTED' }, restaurant.token);
+  await post(statusPath, { status: 'READY' }, restaurant.token);
+  const riderPath = '/api/riders/' + rider.id;
+  let offer;
+  for (let attempt = 0; attempt < 10 && !offer; attempt++) {
+    if (attempt % 5 === 0) await post(riderPath + '/location', near, rider.token);
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    const response = await fetch(base + riderPath + '/offers', {
+      headers: { Authorization: 'Bearer ' + rider.token },
+    });
+    if (!response.ok) throw Error('Offer list returned ' + response.status);
+    offer = (await response.json()).offers.find(item => item.order_id === order.id);
+  }
+  if (!offer) throw Error('Offer did not arrive within the polling window');
+  await post(riderPath + '/offers/' + offer.offer_id + '/accept', {}, rider.token);
+  await post(statusPath, { status: 'PICKED_UP' }, rider.token);
+  const delivered = await post(statusPath, { status: 'DELIVERED' }, rider.token);
+  console.log({ id: delivered.id, status: delivered.status, total: delivered.total });
+}
+main().catch(error => { console.error(error.message); process.exitCode = 1; });
+'@ | node -r dotenv/config
+```
 
 ## Rider locations
 
@@ -170,22 +234,30 @@ Expiry mode holds one offer, attempts acceptance after it disappears, requires a
 
 ### Measured local runs
 
-All runs used seed 42 and capacity 2 with the production 30-second offer deadline and 60-second offline threshold. Each delivered every requested order and passed the final audit.
+| Local workload | Delivered | Wall time |
+| --- | ---: | ---: |
+| 200 orders, 100 riders | 200/200 | 12.983 s |
+| 300 orders, 100 riders | 300/300 | 17.462 s |
 
-| Workload | Delivered | Wall time | Dispatch p50 / p95 / p99 / max (ms) | HTTP attempts / sec | HTTP p50 / p95 / p99 / max (ms) | Successful pings |
-| --- | ---: | ---: | --- | ---: | --- | ---: |
-| Smoke, 5 riders | 10/10 | 2.671 s | 289 / 832 / 832 / 832 | 39.69 | 51 / 106 / 113 / 206 | 5 |
-| Standard, 100 riders | 200/200 | 12.983 s | 4107 / 4782 / 4968 / 5171 | 308.17 | 46 / 198 / 346 / 525 | 300 |
-| Evaluation, 100 riders | 300/300 | 17.462 s | 5211 / 6165 / 6681 / 6783 | 316.06 | 45 / 192 / 353 / 510 | 400 |
-| Expiration, 2 riders | 1/1 | 31.895 s | 30392 / 30392 / 30392 / 30392 | 5.55 | 9 / 26 / 79 / 80 | 14 |
+Both workloads recorded zero observed duplicate assignments or capacity violations.
 
-All runs recorded zero failed pings, unexpected operation failures, duplicate assignments, or capacity violations. Each payment replay returned the expected conflict with no duplicate payment event. The expiration run recorded one expired offer, one rejected late accept and a successful delivery by a different rider. All scoped database checks returned zero violations. Offer polling generated 3017 of 5519 HTTP attempts in the evaluation run, making it the largest request category. These figures are local measurements without a component-level bottleneck profile.
+## Production smoke test
+
+One signed, paid synthetic order reached DELIVERED. Its READY-to-assignment latency was 736 ms. The authenticated SSE stream delivered assignment, location, ETA and terminal events. A targeted Gemini request returned `source: "ai"` with `get_order_status` in 1.211 seconds. Another production request exercised deterministic fallback. These are single-order and targeted API observations. The workload results above are local measurements.
 
 ## Deployment
 
-See the [Render Free deployment guide](docs/deployment.md) for build and start commands, pooled and direct Neon URLs, shared Valkey isolation, evaluator setup, and public HTTPS verification.
+See the [Render Free deployment guide](docs/deployment.md) for build and start commands, pooled and direct Neon URLs, shared Valkey isolation, evaluator setup, the full environment checklist, and verified HTTPS results. Render Free can sleep, and shared nonpersistent Valkey can lose queue and location state. PostgreSQL-backed reconciliation recovers dispatch work when the API is running. See the [submission review](docs/submission-review.md) for security findings and remaining limitations.
+
+The order route in this working copy rejects arrays over 50 items before Zod validation. The installed Zod version still carries the advisory, and the guard has yet to be deployed. See the [security review](docs/submission-review.md#dependency-findings) for the scope of the mitigation.
+
+## AI usage
+
+ChatGPT assisted requirements planning. Codex implemented and tested the backend and simulator, prepared deployment documentation, and ran the authorized production API checks. The project owner approved requirements, reviewed the work, and managed deployment and secrets. See the [AI usage log](docs/ai-usage.md).
 
 ## Verification
+
+The latest local run passed **136 tests across 11 suites** with PostgreSQL, Redis, and Jest open-handle detection.
 
 ```powershell
 npm run typecheck

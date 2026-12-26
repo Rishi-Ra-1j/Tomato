@@ -19,7 +19,7 @@ Codex applied the migration and verified its indexes and constraints in PostgreS
 
 ## Pre-commit review
 
-Codex prepared the local setup README and reviewed first-commit candidates for credentials. At the project owner?s direction, the public assessment copy redacts only the evaluator webhook signing value. Use the original evaluator materials to configure that value through deployment environment variables. The assessment contract is preserved.
+Codex prepared the local setup README and reviewed first-commit candidates for credentials. At the project owner's direction, the public assessment copy redacts only the evaluator webhook signing value. Use the original evaluator materials to configure that value through deployment environment variables. The assessment contract is preserved.
 
 ## M1 authentication and evaluator provisioning
 
@@ -84,3 +84,13 @@ Codex implemented the HTTP-only lifecycle simulator, shared request limiter, see
 ## Render Free readiness review
 
 Codex reviewed the provider documentation, added a distinct production Redis namespace and production bind default, and documented the Render commands, Neon connection split, outage recovery and free-tier limits. All 134 tests passed against isolated PostgreSQL and Valkey 8.1.10. A production-configured localhost process served health, readiness and Swagger, and recovered a lost expiration job and rider location data following a restart of the disposable Valkey instance. No Render deployment, Neon connection, shared HookForge datastore connection or live Gemini request was made.
+
+## Production verification and submission review
+
+The owner reported deploying the service to Render and applying the Neon migration, then rotating the Gemini credential and redeploying. Codex ran the authorized public HTTPS smoke test and completed one synthetic paid order through delivery. Dispatch took 736 ms. SSE showed assignment, location, ETA and terminal closure. The support response executed a tracking tool and used deterministic fallback. After key rotation, Codex ran two targeted support requests with fresh minimal fixtures. One returned source="ai" using get_order_status in 1.211 seconds. The other returned fallback after the same tool.
+
+For submission, Codex reviewed the previous audit findings, inspected tracked files and reachable Git history for credential patterns, and verified public GitHub repository metadata anonymously. Codex updated documentation using the recorded measurements. This review made no production requests, dependency upgrades, application code changes, commits or pushes.
+
+## Order validation mitigation
+
+At the owner's request, Codex added the pre-Zod 50-item limit check for order creation. Regression tests cover bypassing the array parser for oversized input, preserving existing malformed-input errors, and accepting exactly 50 valid items. Codex checked the other public request schemas for the same pattern and documented the remaining dependency advisory.
