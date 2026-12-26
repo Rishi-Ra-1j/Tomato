@@ -29,7 +29,7 @@ export function apiRoutes(
   const router = Router();
   const { issue, authenticate } = createTokens(config.JWT_SECRET, config.JWT_TTL_SECONDS);
   const json = express.json({ limit: '100kb' });
-  const locations = createLocationStorage(redis, locationPrefix, {
+  const locations = createLocationStorage(redis, locationPrefix ?? config.REDIS_NAMESPACE, {
     offlineAfterSeconds: config.RIDER_OFFLINE_THRESHOLD_SECONDS,
     searchRadiusKm: config.DISPATCH_SEARCH_RADIUS_KM,
   });

@@ -80,3 +80,7 @@ Codex updated the default to gemini-3.5-flash-lite based on the successful live 
 ## G2 simulator
 
 Codex implemented the HTTP-only lifecycle simulator, shared request limiter, seeded movement and optional scoped read-only audit. Codex ran all four workloads on separate loopback PostgreSQL and Redis containers, with a separate database and Redis logical database per scenario. The measured runs delivered 10/10 in 2.671 seconds, 200/200 in 12.983 seconds, 300/300 in 17.462 seconds and 1/1 in 31.895 seconds for the real-expiration case. The late acceptance was rejected and a different rider delivered the order. All final audits passed. No production business logic, migrations or external AI calls were added.
+
+## Render Free readiness review
+
+Codex reviewed the provider documentation, added a distinct production Redis namespace and production bind default, and documented the Render commands, Neon connection split, outage recovery and free-tier limits. All 134 tests passed against isolated PostgreSQL and Valkey 8.1.10. A production-configured localhost process served health, readiness and Swagger, and recovered a lost expiration job and rider location data following a restart of the disposable Valkey instance. No Render deployment, Neon connection, shared HookForge datastore connection or live Gemini request was made.

@@ -181,6 +181,10 @@ All runs used seed 42 and capacity 2 with the production 30-second offer deadlin
 
 All runs recorded zero failed pings, unexpected operation failures, duplicate assignments, or capacity violations. Each payment replay returned the expected conflict with no duplicate payment event. The expiration run recorded one expired offer, one rejected late accept and a successful delivery by a different rider. All scoped database checks returned zero violations. Offer polling generated 3017 of 5519 HTTP attempts in the evaluation run, making it the largest request category. These figures are local measurements without a component-level bottleneck profile.
 
+## Deployment
+
+See the [Render Free deployment guide](docs/deployment.md) for build and start commands, pooled and direct Neon URLs, shared Valkey isolation, evaluator setup, and public HTTPS verification.
+
 ## Verification
 
 ```powershell

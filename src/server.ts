@@ -14,12 +14,12 @@ async function main() {
   const config = loadConfig(process.env);
   const logger = pino({ level: config.LOG_LEVEL });
   const clients = createClients(config, logger);
-  const locations = createLocationStorage(clients.redis, undefined, {
+  const locations = createLocationStorage(clients.redis, config.REDIS_NAMESPACE, {
     offlineAfterSeconds: config.RIDER_OFFLINE_THRESHOLD_SECONDS, searchRadiusKm: config.DISPATCH_SEARCH_RADIUS_KM,
   });
   const dispatch = createDispatchService(clients.postgres, locations, config);
-  const queue = createDispatchQueue(clients.postgres, dispatch, config, logger);
-  const tracking = createTrackingRuntime(clients.postgres, clients.redis, locations, config, logger);
+  const queue = createDispatchQueue(clients.postgres, dispatch, config, logger, config.REDIS_NAMESPACE + ':jobs');
+  const tracking = createTrackingRuntime(clients.postgres, clients.redis, locations, config, logger, config.REDIS_NAMESPACE);
   const api = apiRoutes(config, clients.postgres, clients.redis, logger, undefined, queue.scheduleDispatch, tracking);
   const server = createServer(createApp({ checks: clients.checks, logger, api }));
   clients.start();
