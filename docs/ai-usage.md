@@ -76,3 +76,7 @@ Codex selected gemini-3.5-flash-lite in the ignored local .env. No application c
 ### M7 final local startup check
 
 Codex updated the default to gemini-3.5-flash-lite based on the successful live verification and documented the observed upstream 503 fallback. The first startup attempt found an empty JWT_SECRET. After the owner saved the local value and the Docker services were restored, the built API started using .env without overrides and returned HTTP 200 from both health and readiness. No Gemini requests were repeated.
+
+## G2 simulator
+
+Codex implemented the HTTP-only lifecycle simulator, shared request limiter, seeded movement and optional scoped read-only audit. Codex ran all four workloads on separate loopback PostgreSQL and Redis containers, with a separate database and Redis logical database per scenario. The measured runs delivered 10/10 in 2.671 seconds, 200/200 in 12.983 seconds, 300/300 in 17.462 seconds and 1/1 in 31.895 seconds for the real-expiration case. The late acceptance was rejected and a different rider delivered the order. All final audits passed. No production business logic, migrations or external AI calls were added.

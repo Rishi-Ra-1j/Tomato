@@ -15,7 +15,8 @@
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "db:status": "prisma migrate status",
-    "db:seed:dev": "tsx scripts/seed.ts"
+    "db:seed:dev": "tsx scripts/seed.ts",
+    "simulate": "tsx scripts/simulator.ts"
   },
   "dependencies": {
     "@google/genai": "3.12.0",

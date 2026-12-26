@@ -1,4 +1,4 @@
-﻿# Tomato Live
+# Tomato Live
 
 Tomato Live is a backend hiring assessment for order dispatch and live rider tracking. The planned backend uses Node.js, TypeScript, Express, PostgreSQL, Prisma and Redis.
 
@@ -106,6 +106,80 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:3000/api/support/ask -Conte
 ```
 
 Automated tests use a fake provider and make no live Gemini requests.
+
+## Simulator
+
+Run `npm run --silent simulate` against an isolated API with `EVAL_ACTORS_ENABLED=true`. The simulator provisions fresh actors over HTTP, signs payments using the environment's `PAYMENT_WEBHOOK_SECRET`, moves riders, and drives orders through delivery. It leaves synthetic data in the isolated instance.
+
+### Isolated local setup
+
+Create dedicated loopback services from PowerShell. These ports are separate from development Compose. Keep the generated credentials in your shell or an ignored local file.
+
+```powershell
+$env:POSTGRES_PASSWORD = node -e "console.log(require('node:crypto').randomBytes(24).toString('hex'))"
+docker run -d --name tomato-g2-postgres -e POSTGRES_PASSWORD -p 127.0.0.1:25432:5432 postgres:16
+docker run -d --name tomato-g2-redis -p 127.0.0.1:26379:6379 redis:7 redis-server --maxmemory-policy noeviction
+```
+
+After the services are ready, start the API in the same shell. The example is for the smoke run. Use a fresh database and Redis logical database per workload. The measured runs used g2_smoke, g2_standard, g2_evaluation and g2_expiry, with Redis databases 0 through 3 respectively.
+
+```powershell
+$database = 'g2_smoke'
+docker exec tomato-g2-postgres createdb -U postgres $database
+$env:DATABASE_URL = "postgresql://postgres:$($env:POSTGRES_PASSWORD)@127.0.0.1:25432/$database"
+$env:REDIS_URL = 'redis://127.0.0.1:26379/0'
+$env:JWT_SECRET = node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+$env:PAYMENT_WEBHOOK_SECRET = node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+$env:GEMINI_API_KEY = ' '
+$env:EVAL_ACTORS_ENABLED = 'true'
+$env:HOST = '127.0.0.1'
+$env:PORT = '3300'
+npm run db:deploy
+npm run build
+npm start
+```
+
+In the simulator shell, load the same payment secret privately. Set `SIM_AUDIT_DATABASE_URL` to the corresponding isolated database URL to enable the final audit. The simulator also runs with that variable unset. Select one command per API instance.
+
+```powershell
+$env:SIM_BASE_URL = 'http://127.0.0.1:3300'
+$env:SIM_ORDERS='10'; $env:SIM_RIDERS='5'; $env:SIM_RESTAURANTS='2'; $env:SIM_CUSTOMERS='5'; $env:SIM_EXPIRE_OFFER='false'; npm run --silent simulate
+$env:SIM_ORDERS='200'; $env:SIM_RIDERS='100'; $env:SIM_RESTAURANTS='10'; $env:SIM_CUSTOMERS='50'; $env:SIM_EXPIRE_OFFER='false'; npm run --silent simulate
+$env:SIM_ORDERS='300'; $env:SIM_RIDERS='100'; $env:SIM_CAPACITY='2'; $env:SIM_RESTAURANTS='10'; $env:SIM_CUSTOMERS='50'; $env:SIM_TIMEOUT_MS='120000'; $env:SIM_EXPIRE_OFFER='false'; npm run --silent simulate
+$env:SIM_ORDERS='1'; $env:SIM_RIDERS='2'; $env:SIM_RESTAURANTS='1'; $env:SIM_CUSTOMERS='1'; $env:SIM_EXPIRE_OFFER='true'; npm run --silent simulate
+```
+
+### Configuration and measurements
+
+| Variables | Defaults |
+| --- | --- |
+| SIM_BASE_URL | http://127.0.0.1:3000 |
+| SIM_ORDERS, SIM_RIDERS, SIM_RESTAURANTS, SIM_CUSTOMERS, SIM_CAPACITY | 200, 100, 10, 50, 2 |
+| SIM_LOCATION_MS, SIM_POLL_MS | 5000, 400 |
+| SIM_PICKUP_MS, SIM_DELIVERY_MS | 250, 500 |
+| SIM_TIMEOUT_MS, SIM_REQUEST_TIMEOUT_MS, SIM_CONCURRENCY | 120000, 8000, 30 |
+| SIM_SEED, SIM_LAT, SIM_LNG | 42, 25.5941, 85.1376 |
+| SIM_EXPIRE_OFFER, SIM_COMPLETION_TARGET | false, 1.0 fraction delivered |
+| SIM_AUDIT_DATABASE_URL | Unset. Optional read-only audit connection. |
+
+Stdout contains a JSON report and stderr contains a summary. Save reports outside the repository if needed. Wall time includes actor provisioning and HTTP work. It excludes server startup, migrations, and the final database audit. The exit code is nonzero for correctness failures, unexpected errors, or failure to reach the completion target.
+
+Dispatch latency is the difference between database READY and assignment timestamps returned by the API, sampled at successful pickup. HTTP latency measures each attempt including response parsing and excludes simulator semaphore wait. Percentiles use nearest rank. Throughput includes polling and retries. Unexpected errors count operations whose final attempt failed. The seed reproduces actor selections, destinations, and movement inputs. Server-generated actors and concurrent execution order vary.
+
+Expiry mode holds one offer, attempts acceptance after it disappears, requires a conflict, and checks that a different rider takes the order. HTTP capacity observations are based on accepted assignments and delivery acknowledgements. The optional database audit checks final reservation, assignment, and payment invariants and counts expired rows. There is no continuous database monitoring.
+
+### Measured local runs
+
+All runs used seed 42 and capacity 2 with the production 30-second offer deadline and 60-second offline threshold. Each delivered every requested order and passed the final audit.
+
+| Workload | Delivered | Wall time | Dispatch p50 / p95 / p99 / max (ms) | HTTP attempts / sec | HTTP p50 / p95 / p99 / max (ms) | Successful pings |
+| --- | ---: | ---: | --- | ---: | --- | ---: |
+| Smoke, 5 riders | 10/10 | 2.671 s | 289 / 832 / 832 / 832 | 39.69 | 51 / 106 / 113 / 206 | 5 |
+| Standard, 100 riders | 200/200 | 12.983 s | 4107 / 4782 / 4968 / 5171 | 308.17 | 46 / 198 / 346 / 525 | 300 |
+| Evaluation, 100 riders | 300/300 | 17.462 s | 5211 / 6165 / 6681 / 6783 | 316.06 | 45 / 192 / 353 / 510 | 400 |
+| Expiration, 2 riders | 1/1 | 31.895 s | 30392 / 30392 / 30392 / 30392 | 5.55 | 9 / 26 / 79 / 80 | 14 |
+
+All runs recorded zero failed pings, unexpected operation failures, duplicate assignments, or capacity violations. Each payment replay returned the expected conflict with no duplicate payment event. The expiration run recorded one expired offer, one rejected late accept and a successful delivery by a different rider. All scoped database checks returned zero violations. Offer polling generated 3017 of 5519 HTTP attempts in the evaluation run, making it the largest request category. These figures are local measurements without a component-level bottleneck profile.
 
 ## Verification
 
