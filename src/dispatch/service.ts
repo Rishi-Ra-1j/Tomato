@@ -1,5 +1,6 @@
 import { OfferStatus, OrderStatus, PaymentStatus, type DispatchOffer, type Order, type Prisma, type PrismaClient } from '@prisma/client';
 import type { Config } from '../config';
+import { demoDomain, demoDomainSuffix, demoSessionSeconds } from '../demo/scope';
 import { HttpError } from '../http/errors';
 import type { LocationStorage } from '../locations/storage';
 import { lockOrder } from '../orders/locking';
@@ -59,14 +60,23 @@ export function createDispatchService(
   return {
     async dispatch(orderId: string): Promise<DispatchResult> {
       const snapshot = await database.order.findUnique({
-        where: { id: orderId }, include: { restaurant: { select: { lat: true, lng: true } } },
+        where: { id: orderId }, include: { restaurant: { select: { lat: true, lng: true } }, customer: { select: { email: true, createdAt: true } } },
       });
       if (!snapshot) return idle;
+      const domain = demoDomain(snapshot.customer.email);
+      if (domain && Date.now() - snapshot.customer.createdAt.getTime() >= demoSessionSeconds * 1000) return idle;
       const gate = await dispatchGate(database, snapshot);
       if (gate.kind !== 'due') return gate;
 
       const candidates = await locations.findNearbyOnline(snapshot.restaurant);
+      const eligible = candidates.length ? await database.riderProfile.findMany({
+        where: { userId: { in: candidates.map(candidate => candidate.id) }, user: { email: domain
+          ? { endsWith: '@' + domain } : { not: { endsWith: demoDomainSuffix } } } },
+        select: { userId: true },
+      }) : [];
+      const eligibleIds = new Set(eligible.map(rider => rider.userId));
       for (const candidate of candidates) {
+        if (!eligibleIds.has(candidate.id)) continue;
         // Freshness is observed outside PostgreSQL, immediately before attempting the reservation.
         if (!await locations.isOnline(candidate.id)) continue;
         const result = await database.$transaction(async transaction => {

@@ -1,3 +1,4 @@
+import { demoDomainSuffix, demoSessionSeconds } from '../demo/scope';
 import { DelayedError, Queue, Worker, type Job } from 'bullmq';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import Redis from 'ioredis';
@@ -81,6 +82,11 @@ export function createDispatchQueue(
         WHERE o.status = 'READY' AND o."paymentStatus" = 'PAID' AND o."assignedRiderId" IS NULL
           AND (o."nextDispatchAt" <= statement_timestamp() OR o."nextDispatchAt" IS NULL)
           ${afterOrder}
+          AND NOT EXISTS (
+            SELECT 1 FROM "User" u WHERE u.id = o."customerId"
+              AND right(u.email, length(${demoDomainSuffix})) = ${demoDomainSuffix}
+              AND u."createdAt" <= statement_timestamp() - make_interval(secs => ${demoSessionSeconds}::integer)
+          )
           AND NOT EXISTS (
             SELECT 1 FROM "DispatchOffer" f WHERE f."orderId" = o.id AND f.status = 'PENDING'
           )

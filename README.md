@@ -12,7 +12,7 @@ The [public assessment brief](docs/problem-statement.md) redacts the evaluator w
 
 ## Local setup
 
-Prerequisites are Node.js 22 with npm, and Docker with Compose. From PowerShell in the repository root, run the following.
+Prerequisites are Node.js 22.12 or later in the 22.x line, npm, and Docker with Compose. From PowerShell in the repository root, run the following.
 
 ```powershell
 Copy-Item .env.example .env
@@ -24,6 +24,18 @@ npm run dev
 ```
 
 For an existing checkout, keep your local .env and review it against the example. The Compose credentials are for local development only. PostgreSQL binds to localhost port 15432 and Redis binds to localhost port 6379.
+
+## Interactive demo
+
+The React dashboard is served at `/` by the same Express process as the API. Run `npm run build` to compile the API and the dashboard into `dist/` and `web/dist/` respectively. Use `npm start` with the local services and environment from setup. For frontend development, run `npm run dev` for the API on port 3000 and `npx vite web` in a second terminal for Vite's development server.
+
+Set `DEMO_ENABLED=true` and configure `PAYMENT_WEBHOOK_SECRET` privately on the server. This flag is independent of `EVAL_ACTORS_ENABLED`. Click **Start demo** to provision one demo customer, one restaurant, and two riders with capacity two using the evaluator's actor provisioning logic. The browser then creates two real orders and simulates payment and restaurant acceptance for one. Opening or refreshing the dashboard creates no data.
+
+Select an order to see payment and tracking details. Use **Simulate payment**, **Accept as restaurant**, and **Mark food ready** as they become available. Enable rider movement to keep the demo riders online, accept an offer as its rider, then confirm pickup and delivery. Tracking uses authenticated SSE and the map shows a coordinate schematic. Dashboard counts are for this browser session. Support calls the API only when you submit a question and displays the actual source and tools used.
+
+Demo credentials stay in browser memory. **End demo** stops local polling, movement and SSE. Sessions last 30 minutes and reset on process restart. Per process, the server allows 12 start attempts per one-hour window. Each session allows six order creation attempts, eight payment attempts, and six support attempts. Limits are process-local, reset on restart, and an exhausted shared start quota blocks other visitors until the window resets. Session orders and actors persist for audit and are not automatically deleted. Unassigned demo orders stop dispatching after the session age limit. Existing offers can still expire normally.
+
+The demo payment route accepts only the owning demo customer and uses the stored total, signing and verifying the event server-side. PostgreSQL-backed actor markers keep normal dispatch and separate demo sessions from sharing riders. Use the same Render service and build command as before, with `DEMO_ENABLED=true` only when the public demo is desired. No separate frontend service, browser signing credentials, or schema migration are required. See the [deployment guide](docs/deployment.md).
 
 ## Development accounts and evaluator setup
 
@@ -257,10 +269,11 @@ ChatGPT assisted requirements planning. Codex implemented and tested the backend
 
 ## Verification
 
-The latest local run passed **136 tests across 11 suites** with PostgreSQL, Redis, and Jest open-handle detection.
+The latest local run passed **137 tests across 11 suites** with PostgreSQL, Redis, and Jest open-handle detection.
 
 ```powershell
 npm run typecheck
+npm run typecheck:frontend
 npm run build
 npm test
 npm run db:status

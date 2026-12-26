@@ -16,11 +16,13 @@ const question = z.object({
 
 export function supportRoutes(
   authenticate: RequestHandler, evidence: SupportEvidence, config: Config, provider?: SupportProvider,
+  allowDemoSupport?: (customerId: string) => void,
 ) {
   const router = Router();
   const ask = createSupportWorkflow(evidence, config, provider);
   router.post('/support/ask', authenticate, requireRole(Role.CUSTOMER), json({ limit: '100kb' }), async (request, response) => {
     const input = validate(question, request.body);
+    if (request.actor!.demo) allowDemoSupport?.(request.actor!.id);
     response.json(await ask({ orderId: input.order_id, customerId: request.actor!.id }, input.question));
   });
   router.get('/admin/orders/:id/delay', authenticate, requireRole(Role.ADMIN), async (request, response) => {

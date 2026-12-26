@@ -51,6 +51,7 @@ const transitions: Partial<Record<OrderStatus, Partial<Record<OrderStatus, (keyo
 export function orderRoutes(
   database: PrismaClient, authenticate: RequestHandler, logger: Logger,
   scheduleDispatch?: ScheduleDispatch, tracking?: TrackingNotifications,
+  allowDemoOrder?: (customerId: string, restaurantId: string) => void,
 ) {
   const router = Router();
   router.use(authenticate);
@@ -72,6 +73,7 @@ export function orderRoutes(
     if (total.lte(0) || total.gt(maximumMoney)) {
       throw new HttpError(400, 'INVALID_TOTAL', 'Order total is outside the supported range');
     }
+    if (request.actor!.demo) allowDemoOrder?.(customerId, payload.restaurant_id);
     const fingerprint = createHash('sha256').update(JSON.stringify(payload)).digest('hex');
 
     try {

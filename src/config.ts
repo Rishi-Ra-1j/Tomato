@@ -14,6 +14,7 @@ const environmentSchema = z.object({
   PAYMENT_SIGNATURE_TOLERANCE_SECONDS: z.coerce.number().int().min(1).max(86400).default(300),
   EVAL_MAX_ACTORS: z.coerce.number().int().min(1).max(5000).default(1000),
   EVAL_MAX_RIDER_CAPACITY: z.coerce.number().int().min(1).max(2147483647).default(20),
+  DEMO_ENABLED: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
   EVAL_ACTORS_ENABLED: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
   RIDER_OFFLINE_THRESHOLD_SECONDS: z.coerce.number().int().positive().max(86400).default(60),
   DISPATCH_SEARCH_RADIUS_KM: z.coerce.number().finite().positive().default(5),

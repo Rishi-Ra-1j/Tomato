@@ -38,6 +38,7 @@ Fill secret placeholders using the provider dashboards and the original evaluato
 | PAYMENT_WEBHOOK_SECRET | `<evaluator webhook signing value from the original materials>` |
 | GEMINI_API_KEY | `<existing Gemini key with permitted free usage>`, or omit for deterministic fallback |
 | GEMINI_MODEL | `gemini-3.5-flash-lite`, or a model available to the configured key |
+| DEMO_ENABLED | `false` by default. Set `true` only to enable the interactive dashboard demo. Requires the private server-side payment secret. |
 | EVAL_ACTORS_ENABLED | `false` normally. Set `true` during evaluation. |
 | EVAL_MAX_ACTORS, EVAL_MAX_RIDER_CAPACITY | `1000`, `20` |
 | LOG_LEVEL, JWT_TTL_SECONDS, PAYMENT_SIGNATURE_TOLERANCE_SECONDS | `info`, `86400`, `300` |

@@ -94,3 +94,9 @@ For submission, Codex reviewed the previous audit findings, inspected tracked fi
 ## Order validation mitigation
 
 At the owner's request, Codex added the pre-Zod 50-item limit check for order creation. Regression tests cover bypassing the array parser for oversized input, preserving existing malformed-input errors, and accepting exactly 50 valid items. Codex checked the other public request schemas for the same pattern and documented the remaining dependency advisory.
+
+## Interactive dashboard
+
+At the owner's request, Codex built a React and Vite dashboard served by Express. The browser uses the existing order, rider, SSE and support APIs. An opt-in server route reuses evaluator actor provisioning, and demo payments are restricted to the owning demo customer and go through the signed webhook processing path. Codex verified responsive layouts and a demo delivery in headless Chrome against the locally built application, including SSE location changes and deterministic support fallback. Separate local checks covered cross-session authorization and duplicate payment rejection. No production calls or deployment were made for the dashboard.
+
+The full suite passed 137 tests across 11 suites. Codex updated the new Vite dependency to 7.3.8 after checking the audit results. The frontend toolchain still reports a low-severity esbuild advisory. Express serves built assets in production, and the Vite development server is used locally.

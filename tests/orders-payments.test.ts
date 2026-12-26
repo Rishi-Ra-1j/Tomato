@@ -29,6 +29,8 @@ integration('orders and payments with PostgreSQL', () => {
   let database: PrismaClient;
   let redis: Redis;
   let app: ReturnType<typeof createApp>;
+  const demoIds = { customers: [] as string[], restaurants: [] as string[], riders: [] as string[] };
+  const locationsPrefix = 'tomato-test-demo-' + randomUUID();
   const createPayload = {
     restaurant_id: ids.restaurant,
     items: [{ name: 'Pizza', quantity: 3, price: 0.1 }, { name: 'Sauce', quantity: 1, price: 0.2 }],
@@ -44,6 +46,7 @@ integration('orders and payments with PostgreSQL', () => {
       REDIS_URL: process.env.TEST_REDIS_URL ?? process.env.REDIS_URL,
       JWT_SECRET: jwtSecret,
       PAYMENT_WEBHOOK_SECRET: paymentSecret,
+      DEMO_ENABLED: 'true',
     });
     database = new PrismaClient({ datasourceUrl: config.DATABASE_URL });
     redis = new Redis(config.REDIS_URL, { lazyConnect: true });
@@ -60,21 +63,24 @@ integration('orders and payments with PostgreSQL', () => {
     ]);
     app = createApp({
       logger, checks: { postgres: () => database.$queryRaw`SELECT 1`, redis: () => redis.ping() },
-      api: apiRoutes(config, database, redis, logger),
+      api: apiRoutes(config, database, redis, logger, locationsPrefix),
     });
   });
 
   afterAll(async () => {
     try {
       if (database) {
-        const customerId = { in: [ids.customer, ids.other] };
+        const customerId = { in: [ids.customer, ids.other, ...demoIds.customers] };
         await database.$transaction([
           database.paymentEvent.deleteMany({ where: { order: { customerId } } }),
           database.order.deleteMany({ where: { customerId } }),
-          database.riderProfile.deleteMany({ where: { userId: { in: [ids.rider, ids.otherRider] } } }),
-          database.restaurantProfile.deleteMany({ where: { userId: ids.restaurant } }),
-          database.user.deleteMany({ where: { id: { in: Object.values(ids) } } }),
+          database.riderProfile.deleteMany({ where: { userId: { in: [ids.rider, ids.otherRider, ...demoIds.riders] } } }),
+          database.restaurantProfile.deleteMany({ where: { userId: { in: [ids.restaurant, ...demoIds.restaurants] } } }),
+          database.user.deleteMany({ where: { id: { in: [...Object.values(ids), ...Object.values(demoIds).flat()] } } }),
         ]);
+        if (demoIds.riders.length) {
+          await redis.del(locationsPrefix + ':riders:geo', locationsPrefix + ':riders:last-seen');
+        }
       }
     } finally {
       redis?.disconnect();
@@ -117,6 +123,36 @@ integration('orders and payments with PostgreSQL', () => {
   function checkPaid(order: Order, status: string, refundRequired: boolean) {
     expect(order).toMatchObject({ status, paymentStatus: 'PAID', refundRequired, paidAt: expect.any(Date) });
   }
+
+  test('demo payment is scoped to the session and uses the order total exactly once', async () => {
+    type DemoActor = { id: string; token: string };
+    async function start() {
+      const { body } = await request(app).post('/api/demo/sessions').send({}).expect(201);
+      const { customer, restaurant, riders } = body as { customer: DemoActor; restaurant: DemoActor; riders: DemoActor[] };
+      demoIds.customers.push(customer.id);
+      demoIds.restaurants.push(restaurant.id);
+      demoIds.riders.push(...riders.map(rider => rider.id));
+      expect(body.riders).toHaveLength(2);
+      expect(body.riders).toEqual(expect.arrayContaining([expect.objectContaining({ capacity: 2 })]));
+      return { customer, restaurant };
+    }
+    const first = await start();
+    const second = await start();
+    function createDemoOrder(restaurantId: string) {
+      return request(app).post('/api/orders').set('Authorization', 'Bearer ' + first.customer.token)
+        .set('Idempotency-Key', randomUUID()).send({ ...createPayload, restaurant_id: restaurantId });
+    }
+    await createDemoOrder(second.restaurant.id).expect(403);
+    const { body: order } = await createDemoOrder(first.restaurant.id).expect(201);
+    const path = '/api/demo/orders/' + order.id + '/pay';
+    await request(app).post(path).expect(401);
+    await request(app).post(path).set('Authorization', authorization('customer')).expect(403);
+    await request(app).post(path).set('Authorization', 'Bearer ' + second.customer.token).expect(404);
+    await request(app).post(path).set('Authorization', 'Bearer ' + first.customer.token).expect(200, { received: true });
+    await request(app).post(path).set('Authorization', 'Bearer ' + first.customer.token).expect(409);
+    const events = await database.paymentEvent.findMany({ where: { orderId: order.id } });
+    expect(events.map(event => event.amount.toNumber())).toEqual([order.total]);
+  });
 
   test('creates the exact summary and stores exact decimal totals and the snapshot', async () => {
     const { body } = await create().expect(201);

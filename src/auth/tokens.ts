@@ -4,7 +4,7 @@ import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { HttpError } from '../http/errors';
 
-export type Actor = { id: string; role: Role };
+export type Actor = { id: string; role: Role; demo?: true };
 
 declare global {
   namespace Express {
@@ -17,6 +17,7 @@ declare global {
 const claims = z.object({
   sub: z.string().uuid(),
   role: z.nativeEnum(Role),
+  demo: z.literal(true).optional(),
   iat: z.number().int().nonnegative(),
   exp: z.number().int().positive(),
 }).refine(value => value.exp > value.iat);
@@ -25,12 +26,12 @@ export function unauthorized() {
   return new HttpError(401, 'UNAUTHORIZED', 'Authentication failed');
 }
 
-export function createTokens(secret: string, lifetimeSeconds: number) {
-  function issue(actor: Actor) {
-    return jwt.sign({ role: actor.role }, secret, {
+export function createTokens(secret: string, lifetimeSeconds: number, demoActive?: (actorId: string) => boolean) {
+  function issue(actor: Actor, expiresIn = lifetimeSeconds) {
+    return jwt.sign({ role: actor.role, ...(actor.demo && { demo: true }) }, secret, {
       algorithm: 'HS256',
       subject: actor.id,
-      expiresIn: lifetimeSeconds,
+      expiresIn,
     });
   }
 
@@ -41,7 +42,8 @@ export function createTokens(secret: string, lifetimeSeconds: number) {
     try {
       const parsed = claims.parse(jwt.verify(token, secret, { algorithms: ['HS256'] }));
       if (parsed.iat > Math.floor(Date.now() / 1000)) return next(unauthorized());
-      request.actor = { id: parsed.sub, role: parsed.role };
+      if (parsed.demo && !demoActive?.(parsed.sub)) return next(unauthorized());
+      request.actor = { id: parsed.sub, role: parsed.role, ...(parsed.demo && { demo: true }) };
     } catch {
       return next(unauthorized());
     }
